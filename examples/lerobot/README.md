@@ -1,42 +1,44 @@
-# LeRobot 遥操作用例
+# LeRobot teleoperation example
 
-用 OMNILINK LITE 作为 LeRobot 的主臂，插件名为 `omnilink`。插件通过 Python SDK 读取编码器。在逆解模式下，Poinsot 将主臂关节角转换为从臂关节目标。
+**English** · [简体中文](README.zh-CN.md)
 
-## 安装
+Use OMNILINK LITE as the leader in LeRobot. The plugin is named `omnilink` and reads the encoders through the Python SDK. In inverse-kinematics mode, Poinsot converts leader joint angles into follower joint targets.
 
-使用 Python 3.12 或更高版本，在 SDK 仓库根目录运行。
+## Installation
+
+Use Python 3.12 or later and run from the SDK repository root.
 
 ```bash
 python -m pip install ./python ./examples/lerobot
 ```
 
-需要 Poinsot 逆解时，安装 `ik` 扩展。该扩展会从 GitHub 安装 Poinsot。 [Poinsot](https://github.com/omnix-robot/poinsot)
+For Poinsot inverse kinematics, install the `ik` extra. It installs Poinsot from GitHub. [Poinsot](https://github.com/omnix-robot/poinsot)
 
 ```bash
 python -m pip install ./python "./examples/lerobot[ik]"
 ```
 
-## 遥操作
+## Teleoperation
 
-安装从臂对应的 LeRobot 机器人插件。将 `YOUR_ROBOT_TYPE` 和 `YOUR_ROBOT_PORT` 换成该插件支持的类型和端口。
+Install the LeRobot robot plugin for your follower arm. Replace `YOUR_ROBOT_TYPE` and `YOUR_ROBOT_PORT` with the type and port that plugin supports.
 
 ```bash
 lerobot-teleoperate --teleop.type=omnilink --teleop.id=lite --teleop.port=COM12 --robot.type=YOUR_ROBOT_TYPE --robot.port=YOUR_ROBOT_PORT
 ```
 
-省略 `--teleop.port` 可自动查找一台主臂。默认输出双臂数据，`--teleop.arms=left` 或 `--teleop.arms=right` 可选择单臂。
+Omit `--teleop.port` to find a single leader automatically. Both arms are output by default; use `--teleop.arms=left` or `--teleop.arms=right` for one arm.
 
-| 输出方式 | 如何使用 |
+| Output | How to use it |
 | --- | --- |
-| 原始关节角 | 省略 `--teleop.mapping`，双臂输出 `left_joint_1.pos` 到 `right_joint_7.pos`。默认单位为度，可用 `--teleop.unit=rad` 切换 |
-| 关节映射 | 将从臂动作键和主臂轴的对应关系写入映射文件，再传给 `--teleop.mapping`。[6 轴映射示例](examples/joint_mapping_6dof.json) |
-| Poinsot 逆解 | 为每侧准备主从 URDF 和 Poinsot 配对配置，在模板的 `poinsot` 字段填对应文件，再把映射文件传给 `--teleop.mapping`。[双臂逆解模板](examples/ik_7dof.json) · [Poinsot 配对和标定](https://github.com/omnix-robot/poinsot#快速上手) |
+| Raw joint angles | Omit `--teleop.mapping`. Both arms output `left_joint_1.pos` through `right_joint_7.pos`. Units are degrees by default; switch with `--teleop.unit=rad` |
+| Joint mapping | Write the correspondence between follower action keys and leader axes to a mapping file and pass it to `--teleop.mapping`. [6-axis mapping example](examples/joint_mapping_6dof.json) |
+| Poinsot inverse kinematics | Prepare the leader and follower URDFs and a Poinsot pairing config for each side, fill them into the `poinsot` field of the template, then pass the mapping file to `--teleop.mapping`. [Dual-arm IK template](examples/ik_7dof.json) · [Poinsot pairing and calibration](https://github.com/omnix-robot/poinsot#quick-start) |
 
-配置里的动作键需与从臂的 `action_features` 一致。`poinsot` 路径相对于映射文件。
+Action keys in the config must match the follower's `action_features`. `poinsot` paths are relative to the mapping file.
 
-松灵 PiPER 的 WeGo 配置附有关节映射和标定说明。 [PiPER 接入说明](followers/agilex_piper_wego/README.md)
+The WeGo configuration for the AgileX PiPER comes with a joint mapping and calibration notes. [PiPER setup](followers/agilex_piper_wego/README.md)
 
-### 录制和标定
+### Recording and calibration
 
-- 使用 `lerobot-record` 录制时，沿用相同的 `--teleop.*` 和 `--robot.*` 参数，并按 LeRobot 要求提供数据集参数。
-- 需要重新设置主臂零位时，在 URDF 零位姿态执行 `lerobot-calibrate --teleop.type=omnilink --teleop.id=lite --teleop.port=COM12`，按提示确认。零位保存在设备中。
+- When recording with `lerobot-record`, reuse the same `--teleop.*` and `--robot.*` arguments and provide the dataset arguments LeRobot requires.
+- To reset the leader zero position, put the arm in the URDF zero pose, run `lerobot-calibrate --teleop.type=omnilink --teleop.id=lite --teleop.port=COM12` and confirm when prompted. The zero position is stored on the device.

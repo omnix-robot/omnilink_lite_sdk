@@ -1,34 +1,36 @@
 # OMNILINK LITE SDK
 
-<p align="center"><strong>OMNILINK LITE 双臂主臂的 USB 上位机 SDK</strong></p>
+<p align="center"><strong>USB host SDK for the OMNILINK LITE dual-arm leader</strong></p>
+
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center">
-  <a href="#快速上手">快速上手</a> ·
+  <a href="#quick-start">Quick start</a> ·
   <a href="#python-api">Python API</a> ·
-  <a href="#c-集成">C++ 集成</a> ·
-  <a href="#lerobot-用例">LeRobot 用例</a> ·
-  <a href="#错误码">错误码</a>
+  <a href="#c-integration">C++ integration</a> ·
+  <a href="#lerobot-example">LeRobot example</a> ·
+  <a href="#error-codes">Error codes</a>
 </p>
 
-SDK 从 OMNILINK LITE 固件读取双臂各 7 轴关节角和轴级诊断，也支持查询、设置和恢复设备零位。
+The SDK reads joint angles and per-axis diagnostics for both seven-axis arms from the OMNILINK LITE firmware. It can also query, set and restore the device zero position.
 
-| SDK | 入口 | 环境要求 | 系统 |
+| SDK | Entry point | Requirements | Platforms |
 | --- | --- | --- | --- |
-| [**Python**](python/) | `import omnilink` | Python 3.8+、pyserial 3.5+ | Windows · Linux · macOS |
-| [**C++**](cpp/) | `omnilink::sdk` | C++17、CMake 3.16+ | Windows · Linux |
+| [**Python**](python/) | `import omnilink` | Python 3.8+, pyserial 3.5+ | Windows · Linux · macOS |
+| [**C++**](cpp/) | `omnilink::sdk` | C++17, CMake 3.16+ | Windows · Linux |
 
-## 快速上手
+## Quick start
 
-用 USB 接上设备后，将以下命令里的 `COM12` 替换为本机端口。Linux 常用 `/dev/ttyACM0`，macOS 常用 `/dev/cu.usbmodem*`。
+Connect the device over USB and replace `COM12` in the commands below with your port. On Linux it is usually `/dev/ttyACM0`; on macOS, `/dev/cu.usbmodem*`.
 
 ```bash
 git clone https://github.com/omnix-robot/omnilink_lite_sdk.git
 cd omnilink_lite_sdk
 ```
 
-### 1. 运行 Python 监视器
+### 1. Run the Python monitor
 
-在仓库根目录安装 SDK。监视器支持列设备、查看角度、按侧设置或恢复零位。 [Python 监视器](python/omnilink/cli.py)
+Install the SDK from the repository root. The monitor lists devices, shows angles, and sets or restores the zero position for each side. [Python monitor](python/omnilink/cli.py)
 
 ```sh
 python -m pip install ./python
@@ -36,23 +38,23 @@ omnilink-monitor --list
 omnilink-monitor --port COM12
 ```
 
-### 2. 运行 C++ 监视器
+### 2. Run the C++ monitor
 
-在仓库根目录构建。监视器显示双臂实时角度、错误码和关节掩码。 [C++ 监视器](cpp/examples/monitor.cpp)
+Build from the repository root. The monitor shows live angles, error codes and joint masks for both arms. [C++ monitor](cpp/examples/monitor.cpp)
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-| 构建环境 | 启动监视器 |
+| Build environment | Start the monitor |
 | --- | --- |
 | Windows · Visual Studio | `./build/Release/omnilink-monitor-cpp.exe COM12` |
 | Linux | `./build/omnilink-monitor-cpp /dev/ttyACM0` |
 
 ## Python API
 
-`OmniLink.open()` 可自动查找单台设备。连接多台设备时传入具体端口。
+`OmniLink.open()` finds a single connected device automatically. Pass a port explicitly when more than one device is connected.
 
 ```python
 from omnilink import OmniLink
@@ -67,9 +69,9 @@ with OmniLink.open("COM12") as device:
             print(side, issue.code.value, f"axis_mask=0x{issue.axis_mask:02x}")
 ```
 
-## C++ 集成
+## C++ integration
 
-将此仓库放到项目的 `omnilink_lite_sdk` 目录，并把 SDK 链接到自己的目标。
+Place this repository in your project as `omnilink_lite_sdk` and link the SDK to your target.
 
 ```cmake
 add_subdirectory(omnilink_lite_sdk)
@@ -105,60 +107,60 @@ int main() {
 }
 ```
 
-持续采集时，在同一线程循环调用 `device.poll(50ms)` 并读取左右臂的最新帧。`poll()` 同时维护 USB 心跳。 [C++ 公共头文件](cpp/include/omnilink/sdk.hpp)
+For continuous capture, call `device.poll(50ms)` in a loop on one thread and read the latest frame for each arm. `poll()` also keeps the USB heartbeat alive. [C++ public header](cpp/include/omnilink/sdk.hpp)
 
-## 数据与零位
+## Data and zero position
 
-| 字段 | 含义 |
+| Field | Meaning |
 | --- | --- |
-| `angles_deg()` | 每臂依序返回 J1–J7。设备输出零位校正后的单圈角度，范围为 `[-180°, 180°)`，分辨率为 0.01°。无效轴在 Python 为 `None`，在 C++ 为空的 `std::optional` |
-| `raw16` | 固件上传的 7 个原始编码器值 |
-| `valid_mask` | bit 0–6 分别表示 J1–J7 是否有效 |
-| `usb_sequence` | 每侧独立的 USB 帧序号，跳号统计可从设备对象读取 |
-| `device_time_us` / `snapshot_time_us` | 设备发帧和采样时刻，单位微秒，来自设备计时器的低 32 位 |
-| `zero_revision` | 零位版本。用于识别零位坐标系变化 |
+| `angles_deg()` | J1–J7 for each arm, in order. The device outputs single-turn angles after zero correction, in `[-180°, 180°)` with 0.01° resolution. Invalid axes are `None` in Python and an empty `std::optional` in C++ |
+| `raw16` | The seven raw encoder values sent by the firmware |
+| `valid_mask` | Bits 0–6 indicate whether J1–J7 are valid |
+| `usb_sequence` | Per-side USB frame counter. Dropped-frame counts are available from the device object |
+| `device_time_us` / `snapshot_time_us` | Frame send time and sample time in microseconds, from the lower 32 bits of the device timer |
+| `zero_revision` | Zero-position revision, used to detect a change of the zero reference |
 
-左右臂各有独立的采样序号和时刻。需要连续角时，每侧各使用一个 `Unwrapper`。Python 在零位版本变化时调用 `reset()`，C++ 的 `Unwrapper::update(frame)` 会自动重置。
+Each arm has its own sample counter and timestamps. For continuous angles, use one `Unwrapper` per side. In Python, call `reset()` when the zero revision changes; in C++, `Unwrapper::update(frame)` resets automatically.
 
-### 零位
+### Zero position
 
-| 操作 | Python | C++ |
+| Operation | Python | C++ |
 | --- | --- | --- |
-| 查询右臂零位 | `device.query_zero("right")` | `device.query_zero(Side::right)` |
-| 将右臂 J1 当前姿态设为零位 | `device.zero("right", mask=0x01)` | `device.zero(Side::right, 0x01)` |
-| 清除右臂 J1 的零偏 | `device.restore_zero("right", mask=0x01)` | `device.restore_zero(Side::right, 0x01)` |
+| Query the right-arm zero | `device.query_zero("right")` | `device.query_zero(Side::right)` |
+| Set the current pose of right-arm J1 as zero | `device.zero("right", mask=0x01)` | `device.zero(Side::right, 0x01)` |
+| Clear the zero offset of right-arm J1 | `device.restore_zero("right", mask=0x01)` | `device.restore_zero(Side::right, 0x01)` |
 
-零位保存在设备中。默认选择该侧全部 7 轴。设零或恢复超时后，先查询设备状态再决定是否重试。
+The zero position is stored on the device. By default all seven axes of the side are selected. If setting or restoring times out, query the device state before retrying.
 
-## 错误码
+## Error codes
 
-| 轴级错误码 | 含义 |
+| Per-axis error code | Meaning |
 | --- | --- |
-| `ENCODER_BUS_ERROR` | 总线错误 |
-| `ENCODER_NACK` | 编码器未应答 |
-| `ENCODER_INVALID` | 数据无效 |
+| `ENCODER_BUS_ERROR` | Bus error |
+| `ENCODER_NACK` | Encoder did not respond |
+| `ENCODER_INVALID` | Invalid data |
 
-每帧每轴最多一个错误码，优先级按表中顺序。`axis_mask` 的 bit 0–6 对应 J1–J7。 [Python 错误码定义](python/omnilink/errors.py) · [C++ 错误码定义](cpp/include/omnilink/sdk.hpp)
+Each axis reports at most one error code per frame, with priority in the order of the table. Bits 0–6 of `axis_mask` correspond to J1–J7. [Python error codes](python/omnilink/errors.py) · [C++ error codes](cpp/include/omnilink/sdk.hpp)
 
-## LeRobot 用例
+## LeRobot example
 
-仓库自带 `omnilink` 遥操作插件。插件通过 Python SDK 读取主臂，支持原始关节角、关节映射和 Poinsot 逆解。 [安装和运行说明](examples/lerobot/README.md)
+The repository includes an `omnilink` teleoperator plugin. It reads the leader through the Python SDK and supports raw joint angles, joint mapping and Poinsot inverse kinematics. [Installation and usage](examples/lerobot/README.md)
 
 ```bash
 python -m pip install ./python ./examples/lerobot
 ```
 
-## 开发
+## Development
 
 ```sh
 python -m pip install -e "./python[dev]"
 python -m pytest python/tests
 ```
 
-Python 测试使用模拟串口和固定协议帧。 [USB 协议](docs/protocol.md) · [Poinsot 逆解库](https://github.com/omnix-robot/poinsot)
+Python tests use a simulated serial port and fixed protocol frames. [USB protocol](docs/protocol.md) · [Poinsot inverse kinematics](https://github.com/omnix-robot/poinsot)
 
-## 许可证
+## License
 
-本项目采用 Apache License 2.0。 [LICENSE](LICENSE) · [NOTICE](NOTICE)
+Licensed under the Apache License 2.0. [LICENSE](LICENSE) · [NOTICE](NOTICE)
 
-Copyright © 2026 全为具身科技有限公司（OmniX Robotics）
+Copyright © 2026 OmniX Robotics (全为具身科技有限公司)

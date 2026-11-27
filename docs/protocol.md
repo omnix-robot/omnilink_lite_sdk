@@ -1,37 +1,39 @@
-# OMNILINK LITE USB 串口协议
+# OMNILINK LITE USB serial protocol
 
-SDK 使用 USB 串口，配置为 921600 baud、8N1、无流控。每个帧的有效载荷为 64 字节，使用 COBS 编码，以 `00` 分隔。多字节整数为小端。偏移 62 为前 62 字节的 CRC-16/CCITT-FALSE，初始值为 `0xFFFF`。
+**English** · [简体中文](protocol.zh-CN.md)
 
-## 角度帧
+The SDK uses a USB serial port at 921600 baud, 8N1, no flow control. Each frame has a 64-byte payload, COBS-encoded and delimited by `00`. Multi-byte integers are little-endian. Offset 62 holds the CRC-16/CCITT-FALSE of the first 62 bytes, with initial value `0xFFFF`.
 
-| 偏移 | 长度（字节） | 字段 |
+## Angle frame
+
+| Offset | Length (bytes) | Field |
 | --- | --- | --- |
-| 0 | 2 | 帧头 `5A A5` |
-| 2 | 1 | 版本，`03` 为右臂，`04` 为左臂 |
-| 3 | 1 | 有效载荷长度 `40` |
-| 4、8、12、16、20、24 | 各 4 | USB 帧序号、发送时刻、零位版本、采样序号、臂侧（右 0、左 1）、采样时刻 |
-| 28 | 14 | 七轴原始值，每轴为 `uint16` |
-| 42 | 14 | 七轴零位校正角度，每轴为 `int16`，单位 0.01°，范围 `[-18000, 18000)` |
-| 56–61 | 各 1 | 零位生效掩码、有效轴掩码、存储标志、未应答掩码、保留字节、总线错误掩码 |
+| 0 | 2 | Header `5A A5` |
+| 2 | 1 | Version: `03` right arm, `04` left arm |
+| 3 | 1 | Payload length `40` |
+| 4, 8, 12, 16, 20, 24 | 4 each | USB frame counter, send time, zero revision, sample counter, side (right 0, left 1), sample time |
+| 28 | 14 | Raw values of the seven axes, `uint16` each |
+| 42 | 14 | Zero-corrected angles of the seven axes, `int16` each, in 0.01°, range `[-18000, 18000)` |
+| 56–61 | 1 each | Zero-applied mask, valid-axis mask, storage flags, no-acknowledge mask, reserved, bus-error mask |
 | 62 | 2 | CRC |
 
-时间戳为设备微秒计数的低 32 位。各轴掩码的 bit 0–6 对应 J1–J7。存储标志的 bit 0 表示可用，bit 1 表示有已保存的零位，bit 2 表示加载异常。
+Timestamps are the lower 32 bits of the device microsecond counter. Bits 0–6 of each axis mask correspond to J1–J7. In the storage flags, bit 0 means available, bit 1 means a saved zero exists, and bit 2 means a load error.
 
-## 零位与心跳
+## Zero position and heartbeat
 
-零位命令和回复分别以 ASCII `ZC` 和 `ZS` 开头。偏移 2 的 `01` 表示右臂，`02` 为左臂。偏移 3 为长度 `40`，偏移 4 为四字节请求编号。请求编号 0 用于设备主动发送的状态帧。
+Zero commands and replies start with ASCII `ZC` and `ZS` respectively. Offset 2 is `01` for the right arm and `02` for the left arm. Offset 3 is the length `40`, and offset 4 is a four-byte request ID. Request ID 0 is used for status frames sent by the device on its own.
 
-命令偏移 8 为操作（0 查询、1 设零、2 恢复），偏移 9 为轴掩码。查询的掩码为 0，其余操作使用 `0x01` 到 `0x7F`。偏移 10–61 保留并置 0。
+Command offset 8 is the operation (0 query, 1 set zero, 2 restore), and offset 9 is the axis mask. Queries use mask 0; other operations use `0x01` to `0x7F`. Offsets 10–61 are reserved and set to 0.
 
-| 回复偏移 | 长度（字节） | 字段 |
+| Reply offset | Length (bytes) | Field |
 | --- | --- | --- |
-| 8–11 | 各 1 | 操作、结果、请求轴掩码、当前零位掩码 |
-| 12、16、20、24 | 各 4 | 零位版本、该版本首次生效的 USB 帧序号、采样序号、采样时刻 |
-| 28 | 28 | 七轴零偏相位 |
-| 56、57 | 各 1 | 有效轴掩码、存储标志 |
-| 58 | 4 | 存储错误码 |
+| 8–11 | 1 each | Operation, result, requested axis mask, current zero mask |
+| 12, 16, 20, 24 | 4 each | Zero revision, USB frame counter at which the revision took effect, sample counter, sample time |
+| 28 | 28 | Zero offset phase of the seven axes |
+| 56, 57 | 1 each | Valid-axis mask, storage flags |
+| 58 | 4 | Storage error code |
 | 62 | 2 | CRC |
 
-零位结果码为 0 成功、1 命令无效、2 掩码无效、3 数据无效或过期、4 存储失败、5 请求编号冲突。
+Zero result codes: 0 success, 1 invalid command, 2 invalid mask, 3 invalid or stale data, 4 storage failure, 5 request ID conflict.
 
-主机连接期间约每 500 ms 发送一个 `00` 字节作为心跳。零位命令超时后，可先查询设备状态再决定是否重试。
+While connected, the host sends a single `00` byte about every 500 ms as a heartbeat. If a zero command times out, query the device state before deciding whether to retry.

@@ -1,7 +1,9 @@
-# OMNILINK LITE → 松灵 PiPER(WeGo 插件)
+# OMNILINK LITE → AgileX PiPER (WeGo plugin)
 
-从臂插件:[WeGo-Robotics/lerobot_robot_piper](https://github.com/WeGo-Robotics/lerobot_robot_piper)(核对版本 `ed387ed`,2026-09-04),
-机器人类型 `piper_follower`,CAN 连接。一台 PiPER 由主臂的一侧驱动(`--teleop.arms=right` 或 `left`)。
+**English** · [简体中文](README.zh-CN.md)
+
+Follower plugin: [WeGo-Robotics/lerobot_robot_piper](https://github.com/WeGo-Robotics/lerobot_robot_piper) (checked at `ed387ed`, 2026-09-04),
+robot type `piper_follower`, CAN connection. One PiPER is driven by one side of the leader (`--teleop.arms=right` or `left`).
 
 ```sh
 pip install git+https://github.com/WeGo-Robotics/lerobot_robot_piper.git
@@ -10,9 +12,9 @@ lerobot-teleoperate --teleop.type=omnilink --teleop.arms=right \
     --robot.type=piper_follower --robot.port=can0 --robot.max_relative_target=5
 ```
 
-## 从该插件源码确认的接口
+## Interface confirmed from the plugin source
 
-| 动作键 | 归一化 | 行程(度) |
+| Action key | Normalized | Range (deg) |
 |---|---|---|
 | `joint1.pos` | −100…100 | −150 … 150 |
 | `joint2.pos` | −100…100 | 0 … 180 |
@@ -22,24 +24,24 @@ lerobot-teleoperate --teleop.type=omnilink --teleop.arms=right \
 | `joint6.pos` | −100…100 | −120 … 120 |
 | `gripper.pos` | 0…100 | 0 … 68 |
 
-插件的 `send_action` 每拍要求 7 个键都在,所以映射文件把 `gripper.pos` 固定为 0(手柄扳机接入固件后改为由扳机驱动)。
-行程取该插件自己的标定值,不是 URDF 限位(URDF 的 J5 为 ±70°、J6 为 ±170°),超出部分会被夹到端点。
+The plugin's `send_action` requires all seven keys on every tick, so the mapping file fixes `gripper.pos` at 0 (it will be driven by the handle trigger once the trigger is supported in firmware).
+Ranges are the plugin's own calibration values, not the URDF limits (J5 is ±70° and J6 is ±170° in the URDF). Values beyond the range are clamped to the endpoints.
 
-## 两个映射文件
+## Two mapping files
 
-**`joint.json` 关节映射 — 需实机核对后再用。** 对应关系按转轴类型取:PiPER J1(底座偏航)← 主臂 J2,J2(肩俯仰)← J1,
-J3(肘)← J4,J4(前臂滚转)← J5,J5(腕俯仰)← J7,J6(末端滚转)← J6。方向 `sign` 全部为 +1、偏置 `offset` 全部为 0
-是占位值:主臂零位是双臂下垂,PiPER 零位是收拢姿态,两者不对应。核对方法:`--robot.max_relative_target` 设小值,
-逐轴转动主臂,看 PiPER 同一轴是否同向,反了改 `sign`;再在一个两边都容易摆出的姿态下记下差值填 `offset`。
+**`joint.json` joint mapping — verify on the real robot before use.** Axes are paired by rotation type: PiPER J1 (base yaw) ← leader J2, J2 (shoulder pitch) ← J1,
+J3 (elbow) ← J4, J4 (forearm roll) ← J5, J5 (wrist pitch) ← J7, J6 (end roll) ← J6. All `sign` values of +1 and `offset` values of 0
+are placeholders: the leader's zero pose has both arms hanging down, while the PiPER's zero pose is folded, so the two do not correspond. To verify, set `--robot.max_relative_target` to a small value,
+move the leader one axis at a time and check that the same PiPER axis moves in the same direction; flip `sign` if not. Then record the difference in a pose both arms can reach easily and enter it as `offset`.
 
-**`ik.json` 逆解(Poinsot)— 尚不可用。** 2026-11-26 离线检查(`poinsot-check`,PiPER 末端 RPY 为假设值,未实机标定):
+**`ik.json` inverse kinematics (Poinsot) — not usable yet.** Offline check on 2026-11-26 (`poinsot-check`, PiPER end-effector RPY assumed, not calibrated on hardware):
 
-| PiPER 安装角 `mount_rpy_deg` | 末端位置误差 P50 / 最大 | 单拍最大关节变化 |
+| PiPER mount `mount_rpy_deg` | End-effector position error P50 / max | Max joint change per tick |
 |---|---|---|
-| `[0, 0, 0]`(正装) | 675 / 907 mm | 129° |
-| `[0, -90, 0]`(侧装) | 0.5 / 45 mm | 97° |
+| `[0, 0, 0]` (upright) | 675 / 907 mm | 129° |
+| `[0, -90, 0]` (side-mounted) | 0.5 / 45 mm | 97° |
 
-正装时主臂下垂的手部目标落在 PiPER 肩部下方(桌面内)。侧装后位置能跟上,但腕部仍有大跳变。
-要先在实机上做末端 RPY 标定(`poinsot-calib-hand`),再看跳变是否消失;Poinsot 目前以 7 轴人形臂为主要对象,6 轴桌面臂另需评估。
-`teleop_right.json` / `teleop_left.json` 引用 `urdf/omnix_assembly_description.urdf`(主臂)与 `urdf/piper_description.urdf`
-([agilexrobotics/agx_arm_urdf](https://github.com/agilexrobotics/agx_arm_urdf),MIT),需自行放到本目录 `urdf/` 下。
+When upright, the hand target of the hanging leader arm falls below the PiPER shoulder (inside the table). Side-mounted, the position is tracked, but the wrist still jumps.
+Calibrate the end-effector RPY on hardware first (`poinsot-calib-hand`) and check whether the jumps disappear. Poinsot currently targets 7-axis humanoid arms; 6-axis tabletop arms need separate evaluation.
+`teleop_right.json` / `teleop_left.json` reference `urdf/omnix_assembly_description.urdf` (leader) and `urdf/piper_description.urdf`
+([agilexrobotics/agx_arm_urdf](https://github.com/agilexrobotics/agx_arm_urdf), MIT). Place both in the `urdf/` folder of this directory.
