@@ -1,0 +1,126 @@
+{
+  "mode": "ik",
+  "unit": "deg",
+  "arms": {
+    "right": {
+      "keys": [
+        "joint1.pos",
+        "joint2.pos",
+        "joint3.pos",
+        "joint4.pos",
+        "joint5.pos",
+        "joint6.pos"
+      ],
+      "poinsot": "teleop_right.json",
+      "engage_deg": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "normalize": {
+        "joint1.pos": {
+          "range": [
+            -150,
+            150
+          ]
+        },
+        "joint2.pos": {
+          "range": [
+            0,
+            180
+          ]
+        },
+        "joint3.pos": {
+          "range": [
+            -170,
+            0
+          ]
+        },
+        "joint4.pos": {
+          "range": [
+            -100,
+            100
+          ]
+        },
+        "joint5.pos": {
+          "range": [
+            -65,
+            65
+          ]
+        },
+        "joint6.pos": {
+          "range": [
+            -120,
+            120
+          ]
+        }
+      },
+      "fixed": {
+        "gripper.pos": 0
+      }
+    },
+    "left": {
+      "keys": [
+        "joint1.pos",
+        "joint2.pos",
+        "joint3.pos",
+        "joint4.pos",
+        "joint5.pos",
+        "joint6.pos"
+      ],
+      "poinsot": "teleop_left.json",
+      "engage_deg": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "normalize": {
+        "joint1.pos": {
+          "range": [
+            -150,
+            150
+          ]
+        },
+        "joint2.pos": {
+          "range": [
+            0,
+            180
+          ]
+        },
+        "joint3.pos": {
+          "range": [
+            -170,
+            0
+          ]
+        },
+        "joint4.pos": {
+          "range": [
+            -100,
+            100
+          ]
+        },
+        "joint5.pos": {
+          "range": [
+            -65,
+            65
+          ]
+        },
+        "joint6.pos": {
+          "range": [
+            -120,
+            120
+          ]
+        }
+      },
+      "fixed": {
+        "gripper.pos": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "master": {
+    "urdf": "urdf/omnix_assembly_description.urdf",
+    "base": "base_link",
+    "tip": "right_link_7",
+    "side": "right",
+    "mount_rpy_deg": [
+      0,
+      0,
+      90
+    ]
+  },
+  "follower": {
+    "urdf": "urdf/piper_description.urdf",
+    "base": "base_link",
+    "tip": "link6",
+    "side": "right",
+    "mount_rpy_deg": [
+      0,
+      -90,
+      0
+    ]
+  }
+}
