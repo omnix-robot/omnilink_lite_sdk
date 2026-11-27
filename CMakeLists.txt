@@ -1,0 +1,27 @@
+# Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
+# SPDX-License-Identifier: Apache-2.0
+cmake_minimum_required(VERSION 3.16)
+project(omnilink_lite_sdk VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "The OMNILINK LITE C++ SDK supports Windows and Linux")
+endif()
+
+add_library(omnilink_sdk STATIC cpp/src/sdk.cpp cpp/src/serial.cpp)
+add_library(omnilink::sdk ALIAS omnilink_sdk)
+target_compile_features(omnilink_sdk PUBLIC cxx_std_17)
+target_include_directories(omnilink_sdk PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cpp/include")
+set_target_properties(omnilink_sdk PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(omnilink_sdk PUBLIC /utf-8)
+endif()
+
+set(omnilink_examples_default OFF)
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    set(omnilink_examples_default ON)
+endif()
+option(OMNILINK_BUILD_EXAMPLES "Build the OMNILINK LITE monitor example" ${omnilink_examples_default})
+if(OMNILINK_BUILD_EXAMPLES)
+    add_executable(omnilink-monitor-cpp cpp/examples/monitor.cpp)
+    target_link_libraries(omnilink-monitor-cpp PRIVATE omnilink::sdk)
+endif()

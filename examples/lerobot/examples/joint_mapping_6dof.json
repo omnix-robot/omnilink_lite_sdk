@@ -1,0 +1,17 @@
+{
+  "mode": "joint",
+  "unit": "deg",
+  "arms": {
+    "right": {
+      "keys": ["joint_1.pos", "joint_2.pos", "joint_3.pos", "joint_4.pos", "joint_5.pos", "joint_6.pos"],
+      "joints": [
+        {"from": 1},
+        {"from": 2},
+        {"from": 4, "sign": -1},
+        {"from": 5},
+        {"from": 6},
+        {"from": 7, "offset": 0, "min": -90, "max": 90}
+      ]
+    }
+  }
+}

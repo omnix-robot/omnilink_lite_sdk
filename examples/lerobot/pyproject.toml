@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lerobot_teleoperator_omnilink"
+version = "0.1.0"
+description = "LeRobot teleoperator plugin for the OMNILINK LITE dual-arm leader (--teleop.type=omnilink)"
+readme = "README.md"
+authors = [{ name = "全为具身科技有限公司 (OmniX Robotics)" }]
+license = { text = "Apache-2.0" }
+requires-python = ">=3.12"
+dependencies = ["lerobot>=0.7", "omnilink-sdk>=0.1"]
+
+[project.optional-dependencies]
+ik = ["poinsot @ git+https://github.com/omnix-robot/poinsot.git"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["lerobot_teleoperator_omnilink*"]

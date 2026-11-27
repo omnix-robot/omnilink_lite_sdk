@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "omnilink-sdk"
+version = "0.1.0"
+description = "OMNILINK LITE 双臂主臂上位机 SDK (USB, Windows/Linux/macOS)"
+authors = [{ name = "全为具身科技有限公司 (OmniX Robotics)" }]
+license = { text = "Apache-2.0" }
+requires-python = ">=3.8"
+dependencies = ["pyserial>=3.5"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+omnilink-monitor = "omnilink.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["omnilink*"]
