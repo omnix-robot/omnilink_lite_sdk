@@ -1,5 +1,5 @@
 # Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 
 """LeRobot 遥操作器: OMNILINK LITE 双臂主臂 (每侧 7 轴)。"""
 from __future__ import annotations
@@ -35,10 +35,10 @@ class OmniLinkTeleop(Teleoperator):
         self.sides = ARMS[config.arms]
         self.mapping = (Mapping.load(Path(config.mapping), self.sides) if config.mapping
                         else Mapping.raw(self.sides, config.unit))
-        self._dev: Optional[omnilink.OmniLink] = None
+        self._dev: Optional[omnilink.Client] = None
         self._mappers: Dict[str, ArmMapper] = {}
         self._unwrap = {s: Unwrapper(omnilink.AXES) for s in self.sides}
-        self._revision: Dict[str, int] = {}
+        self._previous_reading: Dict[str, omnilink.ArmReading] = {}
         self._warned_invalid: Dict[str, float] = {}
 
     # ---------------------------------------------------------------- 接口描述
@@ -59,7 +59,7 @@ class OmniLinkTeleop(Teleoperator):
     def connect(self, calibrate: bool = True) -> None:
         if self.is_connected:
             raise RuntimeError(f"{self} 已连接")
-        self._dev = omnilink.OmniLink.open(self.config.port)
+        self._dev = omnilink.Client(self.config.service_url)
         try:
             self._dev.wait_for_data(self.sides, timeout=self.config.connect_timeout_s)
             if not self.is_calibrated and calibrate:
@@ -88,8 +88,8 @@ class OmniLinkTeleop(Teleoperator):
         """把主臂摆到 URDF 零位姿态 (双臂自然下垂) 后, 当前位置设为各轴 0°。"""
         input(f"\n{self}: 把主臂{'/'.join(self.sides)}摆到零位姿态 (双臂自然下垂), 按回车设零 ...")
         for side in self.sides:
-            status = self._dev.zero(side, ALL_AXES_MASK)
-            logger.info(f"{side} 零位已保存到设备, 零位版本 {status.revision}")
+            self._dev.zero(side, ALL_AXES_MASK)
+            logger.info(f"{side} 零位已保存到设备")
         self._dev.wait_for_data(self.sides, timeout=self.config.connect_timeout_s)
 
     def configure(self) -> None:
@@ -119,11 +119,12 @@ class OmniLinkTeleop(Teleoperator):
             age = "无数据" if reading is None else f"{reading.age * 1000:.0f} ms 未更新"
             raise TimeoutError(f"{self}: {side} 主臂{age}")
         frame = reading.frame
-        if self._revision.get(side, frame.zero_revision) != frame.zero_revision:
+        previous = self._previous_reading.get(side)
+        if previous is not None and reading.reference_changed_since(previous):
             # 设备上重新设了零位: 坐标系变了, 不是机械运动, 展开和逆解都从头开始
             self._unwrap[side].reset()
             self._mappers[side].reengage()
-        self._revision[side] = frame.zero_revision
+        self._previous_reading[side] = reading
         q = self._unwrap[side](frame.angles_deg())
         missing = [i + 1 for i, v in enumerate(q) if v is None]
         if missing:

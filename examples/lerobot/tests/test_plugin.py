@@ -1,5 +1,5 @@
 # Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 
 import json
 import sys
@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE.parents[2] / "python" / "tests"))
 from fake_device import FakeDevice  # noqa: E402
 
 import omnilink  # noqa: E402
+from omnilink.device import OmniLink  # noqa: E402
 from lerobot_teleoperator_omnilink import OmniLinkTeleop, OmniLinkTeleopConfig  # noqa: E402
 from lerobot_teleoperator_omnilink.mapping import Mapping  # noqa: E402
 
@@ -22,7 +23,7 @@ def fake(monkeypatch):
     dev = FakeDevice()
     for side in ("left", "right"):
         dev.zero_mask[side] = 0x7F
-    monkeypatch.setattr(omnilink.OmniLink, "open", classmethod(lambda cls, port=None, **kw: cls(dev)))
+    monkeypatch.setattr(omnilink, "Client", lambda url: OmniLink(dev))
     return dev
 
 
@@ -135,7 +136,7 @@ def test_rezero_resets_unwrap(tmp_path, fake):
 
 def test_calibrate_zeroes_device(tmp_path, monkeypatch):
     dev = FakeDevice()
-    monkeypatch.setattr(omnilink.OmniLink, "open", classmethod(lambda cls, port=None, **kw: cls(dev)))
+    monkeypatch.setattr(omnilink, "Client", lambda url: OmniLink(dev))
     monkeypatch.setattr("builtins.input", lambda *_: "")
     dev.angles["left"] = [500] * 7
     t = OmniLinkTeleop(OmniLinkTeleopConfig(id="c", calibration_dir=tmp_path))

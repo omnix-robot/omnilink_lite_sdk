@@ -1,16 +1,29 @@
 # Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 cmake_minimum_required(VERSION 3.16)
-project(omnilink_lite_sdk VERSION 0.1.0 LANGUAGES CXX)
+project(omnilink_lite_sdk VERSION 1.0.6 LANGUAGES CXX)
 
 if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "The OMNILINK LITE C++ SDK supports Windows and Linux")
 endif()
 
-add_library(omnilink_sdk STATIC cpp/src/sdk.cpp cpp/src/serial.cpp)
+add_subdirectory(python/native)
+option(OMNILINK_BUILD_CPP "Build the C++ HTTP and WebSocket SDK" ON)
+if(NOT OMNILINK_BUILD_CPP)
+    return()
+endif()
+
+find_package(Boost 1.74 CONFIG REQUIRED)
+find_package(nlohmann_json 3.10 REQUIRED)
+find_package(Threads REQUIRED)
+add_library(omnilink_sdk STATIC cpp/src/sdk.cpp)
 add_library(omnilink::sdk ALIAS omnilink_sdk)
 target_compile_features(omnilink_sdk PUBLIC cxx_std_17)
 target_include_directories(omnilink_sdk PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cpp/include")
+target_link_libraries(omnilink_sdk PUBLIC nlohmann_json::nlohmann_json PRIVATE Boost::headers Threads::Threads)
+if(WIN32)
+    target_link_libraries(omnilink_sdk PRIVATE ws2_32 mswsock)
+endif()
 set_target_properties(omnilink_sdk PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
     target_compile_options(omnilink_sdk PUBLIC /utf-8)

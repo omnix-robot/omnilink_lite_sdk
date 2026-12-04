@@ -1,5 +1,5 @@
 # Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 
 """按固件 angle_stream.c / zero_protocol.h 的布局模拟 OMNILINK LITE, 供测试用。"""
 from __future__ import annotations
@@ -36,7 +36,7 @@ def zero_status_payload(side, request_id, operation, status, mask, active, revis
 class FakeDevice:
     """串口替身: read()/write()/close()/in_waiting。zero() 后续角度相对新零位输出。"""
 
-    def __init__(self, angles=None, answer_zero=True):
+    def __init__(self, angles=None, answer_zero=True, *, identify=True):
         self.angles = {"right": [0] * 7, "left": [0] * 7} if angles is None else angles
         self.valid = {"right": 0x7F, "left": 0x7F}
         self.offset = {"right": [0] * 7, "left": [0] * 7}
@@ -48,6 +48,11 @@ class FakeDevice:
         self._out = bytearray()
         self._cond = threading.Condition()
         self._closed = False
+        if identify:
+            identity = bytearray(64)
+            identity[:4] = b"ID\x01\x40"
+            struct.pack_into("<H", identity, 62, p.crc16(identity[:62]))
+            self._push(p.frame_wire(identity))
 
     # 测试驱动
     def emit(self, side, wire_garbage=b""):

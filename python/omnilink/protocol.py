@@ -1,18 +1,19 @@
 # Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 
 """OMNILINK LITE 线上协议: COBS 分帧 + CRC16/CCITT-FALSE, 每帧 64 字节。
 
 帧定义与固件一致, 见 docs/protocol.md:
   - ANGLE v3 (右臂) / v4 (左臂): 同步头 5A A5
   - ZC 零位命令 (主机 → 设备), ZS 零位状态 (设备 → 主机)
-其他帧 (DG/IS/ER/AF 诊断) 本模块识别同步头后忽略。
+  - MG v1 磁场诊断
+其他帧由接收端跳过。
 """
 from __future__ import annotations
 
 import binascii
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Tuple
 
 from .errors import Diagnostic, ErrorCode
@@ -25,7 +26,8 @@ ANGLE_SYNC = b"\x5a\xa5"
 ANGLE_VERSION = {"right": 3, "left": 4}
 _ANGLE = struct.Struct("<2sBBII4I7H7h6BH")
 
-ZERO_QUERY, ZERO_SET, ZERO_RESTORE = 0, 1, 2
+ZERO_QUERY, ZERO_SET, ZERO_RESTORE, ZERO_UNDO = 0, 1, 2, 3
+ZERO_UNDO_SUPPORTED, ZERO_UNDO_AVAILABLE = 0x08, 0x10
 ZERO_STATUS_TEXT = {
     0: "成功",
     1: "命令无效",
@@ -33,6 +35,7 @@ ZERO_STATUS_TEXT = {
     3: "所选轴离线、无效或数据过期",
     4: "NVS 保存失败, 本次未更新运行零位",
     5: "请求编号冲突",
+    6: "没有可撤销的零位设置",
 }
 ALL_AXES_MASK = (1 << AXES) - 1
 
@@ -95,7 +98,7 @@ class AngleFrame:
     side: str                       # "right" / "left"
     usb_sequence: int               # 该侧 USB 角度帧序号, 跳号 = 丢帧
     device_time_us: int             # 设备发送时刻, 微秒低 32 位
-    zero_revision: int              # 零位版本, 变化表示坐标系改变 (不是机械运动)
+    _zero_revision: int = field(default=0, repr=False, kw_only=True)
     snapshot_sequence: int          # 采集轮次序号
     snapshot_time_us: int           # 采集轮次时刻
     raw16: Tuple[int, ...]          # 7 轴输入原始值
@@ -152,17 +155,30 @@ def parse_angle(frame: bytes) -> Optional[AngleFrame]:
     angles = f[16:23]
     if min(angles) < -18000 or max(angles) >= 18000:
         return None
-    return AngleFrame(side=side, usb_sequence=f[3], device_time_us=f[4], zero_revision=f[5],
+    return AngleFrame(side=side, usb_sequence=f[3], device_time_us=f[4], _zero_revision=f[5],
                       snapshot_sequence=f[6], snapshot_time_us=f[8], raw16=f[9:16],
                       angle_cdeg=angles, zero_active_mask=f[23], valid_mask=f[24],
                       storage_flags=f[25], nack_mask=f[26], bus_error_mask=f[28])
 
 
+def parse_magnetic(frame: bytes) -> Optional[Tuple[str, Tuple[Diagnostic, ...]]]:
+    if frame[:4] != b"MG\x01\x40" or not _crc_ok(frame) or frame[4] >= len(SIDES):
+        return None
+    side, valid, high, low = frame[4:8]
+    valid &= ALL_AXES_MASK
+    issues = []
+    if high & valid:
+        issues.append(Diagnostic(ErrorCode.ENCODER_MAGNET_HIGH, "编码器磁场过强", high & valid))
+    if low & valid:
+        issues.append(Diagnostic(ErrorCode.ENCODER_MAGNET_LOW, "编码器磁场过弱", low & valid))
+    return SIDES[side], tuple(issues)
+
+
 def zero_command(request_id: int, operation: int, mask: int, side: str) -> bytes:
-    """ZC 命令 (线上字节)。查询时 mask 必须为 0, 设零/恢复时为 1..127。"""
+    """ZC 命令 (线上字节)。查询时 mask 必须为 0，写入时为 1..127。"""
     if side not in SIDES:
         raise ValueError(f"side must be one of {SIDES}")
-    if not 0 < request_id <= 0xFFFFFFFF or operation not in (ZERO_QUERY, ZERO_SET, ZERO_RESTORE):
+    if not 0 < request_id <= 0xFFFFFFFF or operation not in (ZERO_QUERY, ZERO_SET, ZERO_RESTORE, ZERO_UNDO):
         raise ValueError("invalid request id / operation")
     if (operation == ZERO_QUERY) != (mask == 0) or not 0 <= mask <= ALL_AXES_MASK:
         raise ValueError("invalid axis mask")
@@ -182,8 +198,8 @@ class ZeroStatus:
     status: int
     requested_mask: int
     active_mask: int
-    revision: int
-    first_usb_sequence: int
+    _revision: int = field(repr=False)
+    _first_usb_sequence: int = field(repr=False)
     valid_mask: int
     storage_flags: int
     storage_error: int
@@ -205,12 +221,52 @@ def parse_zero_status(frame: bytes) -> Optional[ZeroStatus]:
     u32 = lambda o: struct.unpack_from("<I", frame, o)[0]  # noqa: E731
     return ZeroStatus(side="left" if frame[2] == 2 else "right", request_id=u32(4),
                       operation=frame[8], status=frame[9], requested_mask=frame[10],
-                      active_mask=frame[11], revision=u32(12), first_usb_sequence=u32(16),
+                      active_mask=frame[11], _revision=u32(12), _first_usb_sequence=u32(16),
                       valid_mask=frame[56], storage_flags=frame[57], storage_error=u32(58))
 
 
 #: 心跳: 单字节 00 是 COBS 分隔符, 设备据此判定上位机在线, 不会干扰零位命令。
 HEARTBEAT = b"\x00"
+DELTA_HEARTBEAT = b"\x03DP\x00"
+
+
+def _unpack_angle_pair(frame: bytes) -> tuple[bytes, ...]:
+    if not 86 <= len(frame) <= 114 or frame[:3] != b"DP\x01" or frame[3] != len(frame):
+        return ()
+    if crc16(frame[:-2]) != int.from_bytes(frame[-2:], "little"):
+        return ()
+    first = frame[4:66]
+    second = bytearray(first)
+    if first[:2] != ANGLE_SYNC or first[2] not in ANGLE_VERSION.values() or first[3] != FRAME_LEN:
+        return ()
+    send_delta, sample_delta = struct.unpack_from("<HH", frame, 66)
+    for offset, delta in ((4, 1), (8, send_delta), (16, 1), (24, sample_delta)):
+        value = int.from_bytes(first[offset:offset + 4], "little")
+        struct.pack_into("<I", second, offset, (value + delta) & 0xffffffff)
+    cursor = 70
+    end = len(frame) - 2
+    for offset in range(28, 56, 2):
+        if cursor == end:
+            return ()
+        delta = frame[cursor]
+        cursor += 1
+        if delta == 128:
+            if cursor + 2 > end:
+                return ()
+            second[offset:offset + 2] = frame[cursor:cursor + 2]
+            cursor += 2
+        else:
+            delta = delta if delta < 128 else delta - 256
+            if offset < 42:
+                value = (struct.unpack_from("<H", first, offset)[0] + delta) % 65536
+                struct.pack_into("<H", second, offset, value)
+            else:
+                value = (struct.unpack_from("<h", first, offset)[0] + delta + 18000) % 36000 - 18000
+                struct.pack_into("<h", second, offset, value)
+    if cursor != end:
+        return ()
+    samples = tuple(bytes(sample) + struct.pack("<H", crc16(sample)) for sample in (first, second))
+    return samples if all(parse_angle(sample) is not None for sample in samples) else ()
 
 
 class FrameSplitter:
@@ -219,6 +275,8 @@ class FrameSplitter:
     def __init__(self, limit: int = 4096):
         self._buffer = bytearray()
         self._limit = limit
+        self.angle_pair_packets = 0
+        self.angle_pair_wire_bytes = 0
 
     def feed(self, data: bytes):
         self._buffer += data
@@ -236,5 +294,12 @@ class FrameSplitter:
                 frame = cobs_decode(packet)
             except ValueError:
                 continue
-            if len(frame) == FRAME_LEN:
+            if len(frame) == FRAME_LEN or (frame.startswith(b"HR\x01\x40") and
+                                           FRAME_LEN < len(frame) <= 17 * FRAME_LEN and len(frame) % FRAME_LEN == 0):
                 yield frame
+            elif frame.startswith(b"DP"):
+                pair = _unpack_angle_pair(frame)
+                if pair:
+                    self.angle_pair_packets += 1
+                    self.angle_pair_wire_bytes += len(packet) + 1
+                    yield from pair

@@ -1,0 +1,4 @@
+include web/index.html web/package.json web/package-lock.json web/tsconfig.json web/vite.config.js
+graft web/src
+graft web/public
+recursive-include native CMakeLists.txt *.h *.c *.py
