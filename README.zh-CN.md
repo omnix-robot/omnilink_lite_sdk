@@ -2,8 +2,6 @@
 
 <p align="center"><strong>OMNILINK LITE 双臂主臂开发套件</strong></p>
 
-Windows x64 和 Linux x64 的 SDK 1.0.7 安装包及 URDF 1.0.0 压缩包可在[发布页](https://github.com/omnix-robot/omnilink_lite_sdk/releases/tag/v1.0.7)下载。[URDF 和 STL 网格](models/omnix_assembly_description/)与 SDK 均采用 BSD-3-Clause。
-
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
 <p align="center">
