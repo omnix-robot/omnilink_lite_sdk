@@ -1,0 +1,384 @@
+from __future__ import annotations
+
+import json
+import math
+import threading
+import time
+from dataclasses import dataclass
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.request import Request, urlopen
+
+from websockets.exceptions import WebSocketException
+from websockets.sync.client import connect as connect_websocket
+
+from .device import ArmReading
+from ._local_service import DEFAULT_URL, ensure_service, feedback_port
+from ._native import Feedback, NativeFeedback, library
+from .protocol import ALL_AXES_MASK, AXES, SIDES, AngleFrame
+from .samples import validate_cursor
+
+class ServiceError(ConnectionError):
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class ZeroUndo:
+    token: str
+    mask: int
+
+
+@dataclass(frozen=True)
+class ZeroResult:
+    active_mask: int
+    valid_mask: int
+    storage_flags: int
+    undo: ZeroUndo | None = None
+
+
+def _reverse_axis_mask(mask: int) -> int:
+    # The service reports USB slots in handle-to-base order.
+    return sum(((mask >> slot) & 1) << (AXES - 1 - slot) for slot in range(AXES))
+
+
+def _snapshot_in_joint_order(snapshot: dict) -> dict:
+    for arm in snapshot["arms"].values():
+        for field in ("angles", "raw16", "angle_cdeg"):
+            if field in arm:
+                arm[field].reverse()
+        for field in ("valid_mask", "zero_mask", "nack_mask", "bus_error_mask"):
+            if field in arm:
+                arm[field] = _reverse_axis_mask(arm[field])
+        for issue in arm["diagnostics"]:
+            issue["mask"] = _reverse_axis_mask(issue["mask"])
+    return snapshot
+
+
+def _reading(side: str, arm: dict, now_ns: int, transit_ns: int, reference: object) -> ArmReading | None:
+    age_ms = arm.get("age_ms")
+    if age_ms is None:
+        return None
+    frame = AngleFrame(
+        side=side, usb_sequence=arm["sequence"], device_time_us=arm["device_time_us"],
+        snapshot_sequence=arm.get("snapshot_sequence", 0),
+        snapshot_time_us=arm["snapshot_time_us"], raw16=tuple(arm.get("raw16", [0] * 7)),
+        angle_cdeg=tuple(arm.get("angle_cdeg") or [round((angle or 0) * 100) for angle in arm["angles"]]),
+        zero_active_mask=arm["zero_mask"], valid_mask=arm["valid_mask"],
+        storage_flags=arm.get("storage_flags", 1), nack_mask=arm.get("nack_mask", 0),
+        bus_error_mask=arm.get("bus_error_mask", 0),
+    )
+    age_ns = round(age_ms * 1_000_000) + transit_ns
+    return ArmReading(frame, time.monotonic() - age_ns / 1e9,
+                      _received_at_ns=now_ns - age_ns, _reference=reference)
+
+
+class Client:
+    """Subscribe to the service. Closing the client releases only its subscription."""
+
+    def __init__(self, url: str = DEFAULT_URL, *, token: str | None = None,
+                 _feedback_port: int | None = None):
+        address = urlsplit(url)
+        if address.scheme not in ("http", "https") or not address.hostname or address.path not in ("", "/") or address.query or address.fragment:
+            raise ValueError("Expected an HTTP service URL, e.g. http://127.0.0.1:8790")
+        self.url = url.rstrip("/")
+        scheme = "wss" if address.scheme == "https" else "ws"
+        self._ws_url = urlunsplit((scheme, address.netloc, "/ws/feedback", "", ""))
+        self._local = address.hostname in ("localhost", "127.0.0.1", "::1")
+        self._headers = {"Authorization": "Bearer " + token} if token else {}
+        self._stop = threading.Event()
+        self._condition = threading.Condition()
+        self._snapshot: dict | None = None
+        self._readings: dict[str, ArmReading | None] = {}
+        self._references = {side: object() for side in SIDES}
+        self.error: Exception | str | None = None
+        self._native = NativeFeedback(_feedback_port) if _feedback_port is not None else None
+        self._native_lock = threading.Lock()
+        self._worker = None
+        if self._native is None:
+            self._worker = threading.Thread(target=self._receive, name="omnilink-client", daemon=True)
+            self._worker.start()
+
+    @classmethod
+    def local(cls, url: str | None = None, *, serial: str | None = None, demo: bool = False,
+              startup_timeout: float = 8.0) -> Client:
+        """Find the connected local workbench or start a service. An explicit URL pins the endpoint."""
+        if not math.isfinite(startup_timeout) or startup_timeout <= 0:
+            raise ValueError("startup_timeout must be positive and finite")
+        try:
+            library()
+            url, port = ensure_service(url, timeout=startup_timeout, serial=serial, demo=demo)
+            return cls(url, _feedback_port=port)
+        except OSError as exc:
+            raise ServiceError(str(exc)) from exc
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        self._stop.set()
+        with self._condition:
+            self._condition.notify_all()
+        if self._worker is not None:
+            self._worker.join(timeout=2.0)
+        elif self._native is not None:
+            with self._native_lock:
+                self._native.close()
+
+    def _read_binary(self, timeout_ms: int | None) -> Feedback | None:
+        if self._native is None:
+            raise ServiceError("Binary feedback requires Client.local()")
+        with self._native_lock:
+            if self._stop.is_set():
+                raise ServiceError("OmniLink client is closed")
+            try:
+                try:
+                    result = self._native.read(timeout_ms)
+                except OSError:
+                    # Nondefault HTTP ports can advertise a new binary port after service restart.
+                    port = feedback_port(self.url)
+                    if port is None:
+                        raise
+                    if port != self._native.port:
+                        updated = NativeFeedback(port)
+                        self._native.close()
+                        self._native = updated
+                    result = self._native.read(timeout_ms)
+            except OSError as exc:
+                error = ServiceError(str(exc))
+                self.error = error
+                raise error from exc
+            self.error = None
+            return result
+
+    def read_latest(self) -> Feedback:
+        """Read the service's current snapshot over local binary feedback."""
+        return self._read_binary(None)
+
+    def wait_next(self, timeout: float = 3.0) -> Feedback | None:
+        """Wait for newer local feedback or a state change. Return None on timeout."""
+        if not math.isfinite(timeout) or not 0 <= timeout <= 60:
+            raise ValueError("timeout must be between 0 and 60 seconds")
+        return self._read_binary(math.ceil(timeout * 1000))
+
+    @property
+    def is_open(self) -> bool:
+        if self._native is not None:
+            try:
+                return self.read_latest().state == "connected"
+            except ServiceError:
+                return False
+        with self._condition:
+            return not self._stop.is_set() and self._snapshot is not None and self._snapshot["state"] == "connected"
+
+    def _receive(self):
+        while not self._stop.is_set():
+            try:
+                with connect_websocket(self._ws_url, additional_headers=self._headers, open_timeout=1,
+                                       close_timeout=0.2, proxy=None) as socket:
+                    while not self._stop.is_set():
+                        try:
+                            message = socket.recv(timeout=0.2)
+                        except TimeoutError:
+                            raise ServiceError("OmniLink service feedback timed out")
+                        if not self._stop.is_set():
+                            self._update(json.loads(message))
+            except (OSError, WebSocketException, ValueError, KeyError, TypeError) as exc:
+                with self._condition:
+                    self.error = exc
+                    self._snapshot = None
+                    self._readings.clear()
+                    self._condition.notify_all()
+                self._stop.wait(0.5)
+
+    def _update(self, snapshot: dict):
+        snapshot = _snapshot_in_joint_order(snapshot)
+        now = time.perf_counter_ns()
+        sent = snapshot.get("host_time_ns") if self._local else None
+        transit = max(0, now - sent) if sent is not None else 0
+        with self._condition:
+            same_session = self._snapshot and snapshot["generation"] == self._snapshot["generation"]
+            readings = {}
+            for side in SIDES:
+                arm = snapshot["arms"][side]
+                if not same_session or arm.get("reference_changed"):
+                    self._references[side] = object()
+                readings[side] = _reading(side, arm, now, transit, self._references[side])
+            self._snapshot = snapshot
+            self._readings = readings
+            self.error = snapshot["error"]
+            self._condition.notify_all()
+
+    def get(self, side: str) -> ArmReading | None:
+        if self._native is not None:
+            if self._stop.is_set() or side not in SIDES:
+                return None
+            try:
+                return self.read_latest().get(side)
+            except ServiceError:
+                return None
+        with self._condition:
+            reading = self._readings.get(side)
+            return reading if not self._stop.is_set() and reading is not None else None
+
+    def wait_for_data(self, sides=SIDES, timeout: float = 3.0):
+        sides = tuple(sides)
+        if any(side not in SIDES for side in sides):
+            raise ValueError("Expected left or right")
+        if self._native is not None:
+            deadline = time.monotonic() + timeout
+            snapshot = self.read_latest()
+            while not all(snapshot.get(side) is not None for side in sides):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"Timed out waiting for OmniLink feedback ({', '.join(sides)})")
+                snapshot = self.wait_next(min(60, remaining)) or snapshot
+            return
+        with self._condition:
+            ready = self._condition.wait_for(
+                lambda: self._stop.is_set() or all(self._readings.get(side) is not None for side in sides), timeout)
+            if not ready or self._stop.is_set():
+                raise TimeoutError(f"Timed out waiting for OmniLink feedback ({', '.join(sides)})")
+
+    def _request(self, path: str, body: dict | None = None, *, timeout: float = 15):
+        headers = dict(self._headers)
+        data = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body).encode("utf-8")
+        try:
+            with urlopen(Request(self.url + path, data, headers), timeout=timeout) as response:
+                return json.load(response)
+        except HTTPError as exc:
+            try:
+                detail = json.load(exc).get("detail")
+            except (ValueError, AttributeError):
+                detail = None
+            raise ServiceError(str(detail or exc.reason), exc.code) from exc
+        except (OSError, URLError) as exc:
+            raise ServiceError(str(exc)) from exc
+
+    def status(self) -> dict:
+        return _snapshot_in_joint_order(self._request("/api/status"))
+
+    def check_update(self, component: str, channel: str = "stable") -> dict:
+        """Check controller, urdf, or sdk. Pass the result to install_update after confirmation."""
+        if component not in ("controller", "urdf", "sdk") or channel != "stable":
+            raise ValueError("Unsupported component or channel")
+        firmware = "esp32" if component == "controller" else None
+        path = f"/api/upgrade/{firmware}/release" if firmware else f"/api/updates/{component}"
+        return {**self._request(f"{path}?channel={channel}", timeout=30), "component": component}
+
+    def install_update(self, checked: dict) -> dict:
+        """Install a confirmed release. Call firmware_update_status() to follow device jobs."""
+        if checked.get("status") != "available":
+            raise ValueError("Check for an available release before installing")
+        component = checked["component"]
+        pins = {"channel": checked["channel"], "sha256": checked["sha256"]}
+        if component in ("sdk", "urdf"):
+            return self._request(f"/api/updates/{component}", pins, timeout=600)
+        if component != "controller":
+            raise ValueError("Unsupported component")
+        firmware = "esp32"
+        query = urlencode({**pins, "source": "online", "generation": checked["generation"]})
+        return self._request(f"/api/upgrade/{firmware}?{query}", {})
+
+    def firmware_update_status(self) -> dict | None:
+        """Return the latest controller update job."""
+        return self._request("/api/upgrade")["job"]
+
+    def read_samples(self, side: str, *, generation: int | None = None, after: int | None = None,
+                     limit: int = 64) -> dict:
+        """Read up to 128 ordered J1–J7 samples. Pass the returned generation and next_after to continue."""
+        validate_cursor(side, generation, after, limit)
+        path = f"/api/samples/{side}?limit={limit}"
+        if generation is not None:
+            path += f"&generation={generation}&after={after}"
+        return self._request(path)
+
+    def ports(self) -> list[str]:
+        return self._request("/api/ports")["ports"]
+
+    def errors(self, limit: int = 200) -> list[dict]:
+        if type(limit) is not int or not 1 <= limit <= 20_000:
+            raise ValueError("Expected a log limit from 1 to 20000")
+        path = "/api/errors" if limit == 200 else f"/api/errors?limit={limit}"
+        events = self._request(path)["events"]
+        for event in events:
+            event["mask"] = _reverse_axis_mask(event["mask"])
+        return events
+
+    def cartesian_pose(self, side: str, angles_deg=None) -> dict:
+        """Compute the terminal link pose from supplied J1–J7 angles or live feedback."""
+        if side not in SIDES:
+            raise ValueError("Expected left or right")
+        body = None if angles_deg is None else {"angles_deg": list(angles_deg)}
+        return self._request(f"/api/kinematics/{side}", body)
+
+    def connect_device(self, port: str) -> dict:
+        return _snapshot_in_joint_order(self._request("/api/device/connect", {"port": port}))
+
+    def connect_wifi(self, address: str) -> dict:
+        """Connect the SDK service to the device's Wi-Fi IPv4 address."""
+        return _snapshot_in_joint_order(self._request("/api/device/connect/wifi", {"address": address}))
+
+    def wifi_status(self) -> dict:
+        """Read the device's Wi-Fi status using its active USB connection."""
+        return self._request("/api/device/wifi")
+
+    def set_wifi_feedback_rate(self, hz: int) -> dict:
+        """Select 15, 25, 40 or 50 Hz on the active Wi-Fi connection. Pass 0 for unlimited."""
+        return self._request("/api/device/wifi/rate", {"hz": hz})
+
+    def serial_number(self) -> str | None:
+        """Read the connected device's stable identifier, if available."""
+        return self.device_info()["serial_number"]
+
+    def device_info(self) -> dict:
+        """Read the device SN and controller and encoder firmware versions."""
+        return self._request("/api/device/info")
+
+    def scan_wifi(self) -> list[dict]:
+        """Return nearby Wi-Fi networks detected by the USB-connected ESP32."""
+        return self._request("/api/device/wifi/scan", {})["networks"]
+
+    def connect_saved_wifi(self, ssid: str) -> dict:
+        """Ask the USB-connected ESP32 to join a previously saved network."""
+        return self._request("/api/device/wifi/saved", {"ssid": ssid})
+
+    def configure_wifi(self, ssid: str, password: str = "") -> dict:
+        """Start joining an existing network while retaining the service's USB connection."""
+        return self._request("/api/device/wifi", {"ssid": ssid, "password": password})
+
+    def _zero(self, side: str, operation: str, body: dict | None = None) -> ZeroResult:
+        if side not in SIDES:
+            raise ValueError("Expected left or right")
+        path = "/api/zero/" + side
+        if body is not None:
+            mask = body["mask"]
+            if not isinstance(mask, int) or not 0 < mask <= ALL_AXES_MASK:
+                raise ValueError("Expected a nonzero seven-joint mask")
+            body = {**body, "mask": _reverse_axis_mask(mask)}
+        result = self._request(path) if body is None else self._request(f"{path}/{operation}", body)
+        undo = result.get("undo")
+        return ZeroResult(
+            _reverse_axis_mask(result["active_mask"]),
+            _reverse_axis_mask(result["valid_mask"]), result["storage_flags"],
+            ZeroUndo(undo["token"], _reverse_axis_mask(undo["mask"])) if undo else None,
+        )
+
+    def query_zero(self, side: str) -> ZeroResult:
+        return self._zero(side, "query")
+
+    def zero(self, side: str, mask: int = ALL_AXES_MASK) -> ZeroResult:
+        return self._zero(side, "set", {"mask": mask})
+
+    def restore_zero(self, side: str, mask: int = ALL_AXES_MASK) -> ZeroResult:
+        return self._zero(side, "restore", {"mask": mask})
+
+    def undo_zero(self, side: str, undo: ZeroUndo) -> ZeroResult:
+        return self._zero(side, "undo", {"mask": undo.mask, "undo_token": undo.token})

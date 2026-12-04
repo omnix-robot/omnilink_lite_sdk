@@ -23,10 +23,10 @@ python -m pip install ./python "./examples/lerobot[ik]"
 Install the LeRobot robot plugin for your follower arm. Replace `YOUR_ROBOT_TYPE` and `YOUR_ROBOT_PORT` with the type and port that plugin supports.
 
 ```bash
-lerobot-teleoperate --teleop.type=omnilink --teleop.id=lite --teleop.port=COM12 --robot.type=YOUR_ROBOT_TYPE --robot.port=YOUR_ROBOT_PORT
+lerobot-teleoperate --teleop.type=omnilink --teleop.id=lite --teleop.service_url=http://127.0.0.1:8790 --robot.type=YOUR_ROBOT_TYPE --robot.port=YOUR_ROBOT_PORT
 ```
 
-Omit `--teleop.port` to find a single leader automatically. Both arms are output by default; use `--teleop.arms=left` or `--teleop.arms=right` for one arm.
+Start the OmniLink service with the leader serial port before launching LeRobot. The default service address is `http://127.0.0.1:8790`. Both arms are output by default. Use `--teleop.arms=left` or `--teleop.arms=right` for one arm.
 
 | Output | How to use it |
 | --- | --- |
@@ -41,4 +41,4 @@ The WeGo configuration for the AgileX PiPER comes with a joint mapping and calib
 ### Recording and calibration
 
 - When recording with `lerobot-record`, reuse the same `--teleop.*` and `--robot.*` arguments and provide the dataset arguments LeRobot requires.
-- To reset the leader zero position, put the arm in the URDF zero pose, run `lerobot-calibrate --teleop.type=omnilink --teleop.id=lite --teleop.port=COM12` and confirm when prompted. The zero position is stored on the device.
+- To reset the leader zero position, put the arm in the URDF zero pose, run `lerobot-calibrate --teleop.type=omnilink --teleop.id=lite` and confirm when prompted. The zero position is stored on the device.

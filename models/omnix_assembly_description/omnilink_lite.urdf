@@ -1,0 +1,464 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!--
+BSD 3-Clause License
+
+Copyright (c) 2026 全为具身科技有限公司 (OmniX Robotics)
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+-->
+<robot name="omnix_assembly_description">
+  <!-- Standardized 2026-11-26: every link frame is parallel to base_link at the zero pose (joint rpy = 0); origins on shaft axes. -->
+  <!-- Right arm keeps its axis directions; left arm axes are all reversed (2026-11-26, per request) relative to the previous mirror convention. -->
+  <!-- Zero pose: both arms hang vertically; each J7 transmission rod hangs straight down, parallel to the J6 link; left J5 CAD offset removed. -->
+  <!-- Continuous joints expose rotation; mechanical stops, velocity and effort ratings were not supplied. -->
+  <link name="base_link">
+    <inertial>
+      <origin xyz="2.0151133e-05 -0.001056846172 0.165066940985" rpy="0 0 0" />
+      <mass value="1.13738515325327" />
+      <inertia ixx="0.012416707486661301" ixy="-4.8883312643175399e-08" ixz="-1.3072322187933601e-07" iyy="0.0125083082560076" iyz="-2.7536926677382902e-06" izz="0.0071987907173805699" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/base_link.STL" />
+      </geometry>
+      <material name="base_link_material_1">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/base_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_arm_base" />
+  <link name="left_arm_base" />
+  <link name="right_link_1">
+    <inertial>
+      <origin xyz="0.04079104745 0.009103143574 -0.000106347656" rpy="0 0 0" />
+      <mass value="0.0199656946727801" />
+      <inertia ixx="2.3881331086696201e-06" ixy="-1.4815325199227899e-06" ixz="-8.8533292193059908e-09" iyy="3.7081731258307298e-06" iyz="-7.36922228068556e-10" izz="5.5718956829610802e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_1.STL" />
+      </geometry>
+      <material name="right_link_1_material_1">
+        <color rgba="1 0.380392156862745 0.72156862745098 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_1.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_link_2">
+    <inertial>
+      <origin xyz="2.7392078e-05 -0.018151033932 -0.0767318333" rpy="0 0 0" />
+      <mass value="0.0409538796656272" />
+      <inertia ixx="1.5676816430913202e-05" ixy="-3.2763787797531699e-09" ixz="2.1288368863170801e-08" iyy="1.5679832286706402e-05" iyz="9.0395827331565698e-07" izz="2.5856573560982702e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_2.STL" />
+      </geometry>
+      <material name="right_link_2_material_1">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_2.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_link_3">
+    <inertial>
+      <origin xyz="0.009026055843 0.000101775654 -0.040611710361" rpy="0 0 0" />
+      <mass value="0.0201239046379309" />
+      <inertia ixx="3.71140758158261e-06" ixy="5.8606291653053404e-10" ixz="1.4814431109795699e-06" iyy="5.5750145060255701e-06" iyz="-9.0894164172893602e-09" izz="2.3933477967339102e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_3.STL" />
+      </geometry>
+      <material name="right_link_3_material_1">
+        <color rgba="0.717647058823529 0.737254901960784 0.756862745098039 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_3.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_link_4">
+    <inertial>
+      <origin xyz="-0.018083427359 3.907055e-05 -0.091798871752" rpy="0 0 0" />
+      <mass value="0.0437493699625048" />
+      <inertia ixx="2.41710706604998e-05" ixy="3.8709297980873503e-09" ixz="9.2070344896532601e-07" iyy="2.4167978087812302e-05" iyz="-8.9765163288423396e-10" izz="2.72086667369585e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_4.STL" />
+      </geometry>
+      <material name="right_link_4_material_1">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_4.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_link_5">
+    <inertial>
+      <origin xyz="-0.000103120797 0.00909879335 -0.040796650193" rpy="0 0 0" />
+      <mass value="0.0199724627457296" />
+      <inertia ixx="5.5720785225012396e-06" ixy="-5.7620921073219796e-10" ixz="9.1898059200759705e-09" iyy="3.7083773335367798e-06" iyz="1.4814526535569301e-06" izz="2.3882665549551102e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_5.STL" />
+      </geometry>
+      <material name="right_link_5_material_1">
+        <color rgba="1 0.380392156862745 0.72156862745098 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_5.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_link_6">
+    <inertial>
+      <origin xyz="0.001747288775 -0.018647832291 -0.020773188236" rpy="0 0 0" />
+      <mass value="0.022808555037818" />
+      <inertia ixx="7.1428573873469798e-06" ixy="-2.7533542802039599e-08" ixz="1.5383732284609701e-07" iyy="6.1117907339908996e-06" iyz="9.9994474774098903e-07" izz="1.8307716575740699e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_6.STL" />
+      </geometry>
+      <material name="right_link_6_material_1">
+        <color rgba="0.894117647058823 0.894117647058823 0.894117647058823 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_6.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_link_7">
+    <inertial>
+      <origin xyz="-0.002343566406 -0.01960355204 -0.051383990728" rpy="-0.995186739488 0 0" />
+      <mass value="0.059428294727494" />
+      <inertia ixx="5.25992505817904e-05" ixy="3.2002471285289299e-06" ixz="1.35304514420538e-07" iyy="2.3633376021549302e-05" iyz="-5.6195643802801201e-06" izz="4.0602987078465597e-05" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="-0.995186739488 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_7.STL" />
+      </geometry>
+      <material name="right_link_7_material_1">
+        <color rgba="0.894117647058823 0.894117647058823 0.894117647058823 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="-0.995186739488 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/right_link_7.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_link_1">
+    <inertial>
+      <origin xyz="-0.040606614153 0.009028853073 0.000101909767" rpy="0 0 0" />
+      <mass value="0.0201291523199673" />
+      <inertia ixx="2.3936196184455e-06" ixy="1.48193061830498e-06" ixz="-8.8146089147465103e-09" iyy="3.7113421852631498e-06" iyz="5.5464971057064005e-10" izz="5.5752183946630201e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_1.STL" />
+      </geometry>
+      <material name="left_link_1_material_1">
+        <color rgba="1 0.380392156862745 0.72156862745098 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_1.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_link_2">
+    <inertial>
+      <origin xyz="-4.3351308e-05 -0.018155732126 -0.076731826801" rpy="0 0 0" />
+      <mass value="0.0409538755872072" />
+      <inertia ixx="1.5677181573666099e-05" ixy="1.0886853930577501e-08" ixz="1.2264716013946901e-09" iyy="1.5679466000818002e-05" iyz="9.21380935916331e-07" izz="2.5856572963367199e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_2.STL" />
+      </geometry>
+      <material name="left_link_2_material_1">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_2.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_link_3">
+    <inertial>
+      <origin xyz="-0.009026090403 -0.000101856772 -0.040611710362" rpy="0 0 0" />
+      <mass value="0.0201239046373874" />
+      <inertia ixx="3.7114076345698398e-06" ixy="5.8846001659323404e-10" ixz="-1.4814482527897799e-06" iyy="5.5750144527968999e-06" iyz="9.0935603487959905e-09" izz="2.3933477969898399e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_3.STL" />
+      </geometry>
+      <material name="left_link_3_material_1">
+        <color rgba="1 0.380392156862745 0.72156862745098 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_3.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_link_4">
+    <inertial>
+      <origin xyz="0.018081108631 2.4046318e-05 -0.091724442663" rpy="0 0 0" />
+      <mass value="0.0437816668734724" />
+      <inertia ixx="2.4171136526148699e-05" ixy="-1.0905562455034801e-08" ixz="-9.03586137100002e-07" iyy="2.4168350729764401e-05" iyz="2.12355104385357e-08" izz="2.7212860017913499e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_4.STL" />
+      </geometry>
+      <material name="left_link_4_material_1">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_4.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_link_5">
+    <inertial>
+      <origin xyz="-0.00010303367 0.00909879491 -0.040796645073" rpy="0 0 0.021996367196" />
+      <mass value="0.0199724856693186" />
+      <inertia ixx="5.5711534590042902e-06" ixy="-4.1557108575706299e-08" ixz="4.1767095532478401e-08" iyy="3.7093042695808799e-06" iyz="1.48089395768094e-06" izz="2.3882666320996201e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0.021996367196" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_5.STL" />
+      </geometry>
+      <material name="left_link_5_material_1">
+        <color rgba="0.717647058823529 0.737254901960784 0.756862745098039 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0.021996367196" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_5.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_link_6">
+    <inertial>
+      <origin xyz="-0.001779299351 -0.018673615845 -0.020725466722" rpy="0 0 0.021996367196" />
+      <mass value="0.0232547905543611" />
+      <inertia ixx="7.2849582914674302e-06" ixy="5.0303122375303603e-09" ixz="-1.3394723188219399e-07" iyy="6.23428109831499e-06" iyz="1.02332604285607e-06" izz="1.8647938947909001e-06" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0.021996367196" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_6.STL" />
+      </geometry>
+      <material name="left_link_6_material_1">
+        <color rgba="0.894117647058823 0.894117647058823 0.894117647058823 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0.021996367196" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_6.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_link_7">
+    <inertial>
+      <origin xyz="0.002002376292 -0.019453059337 -0.050602561674" rpy="-0.997694510381 0.018482731982 0.011926650256" />
+      <mass value="0.0602898345128564" />
+      <inertia ixx="5.3083765515478399e-05" ixy="-3.8674238851287598e-06" ixz="-2.3837520985986201e-07" iyy="2.3942519275688999e-05" iyz="-5.3597535336516104e-06" izz="4.1106479738330898e-05" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="-0.997694510381 0.018482731982 0.011926650256" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_7.STL" />
+      </geometry>
+      <material name="left_link_7_material_1">
+        <color rgba="1 0.380392156862745 0.72156862745098 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="-0.997694510381 0.018482731982 0.011926650256" />
+      <geometry>
+        <mesh filename="package://omnix_assembly_description/meshes/left_link_7.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="right_arm_base_joint" type="fixed">
+    <origin xyz="0.07713 -0.010924062211 0.607790877873" rpy="0 0 0" />
+    <parent link="base_link" />
+    <child link="right_arm_base" />
+  </joint>
+  <joint name="right_joint_1" type="continuous">
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <parent link="right_arm_base" />
+    <child link="right_link_1" />
+    <axis xyz="-1.0 0 0" />
+  </joint>
+  <joint name="right_joint_2" type="continuous">
+    <origin xyz="0.05225 0.015 0" rpy="0 0 0" />
+    <parent link="right_link_1" />
+    <child link="right_link_2" />
+    <axis xyz="0 1.0 0" />
+  </joint>
+  <joint name="right_joint_3" type="continuous">
+    <origin xyz="0 -0.017 -0.14563" rpy="0 0 3.141592653589793" />
+    <parent link="right_link_2" />
+    <child link="right_link_3" />
+    <axis xyz="0 0 1.0" />
+  </joint>
+  <joint name="right_joint_4" type="continuous">
+    <origin xyz="0.015 0 -0.05225" rpy="0 0 0" />
+    <parent link="right_link_3" />
+    <child link="right_link_4" />
+    <axis xyz="1.0 0 0" />
+  </joint>
+  <joint name="right_joint_5" type="continuous">
+    <origin xyz="-0.017 0 -0.17563" rpy="0 0 -3.141592653589793" />
+    <parent link="right_link_4" />
+    <child link="right_link_5" />
+    <axis xyz="0 0 1.0" />
+  </joint>
+  <joint name="right_joint_6" type="continuous">
+    <origin xyz="0 0.015 -0.05225" rpy="0 0 0" />
+    <parent link="right_link_5" />
+    <child link="right_link_6" />
+    <axis xyz="0 1.0 0" />
+  </joint>
+  <joint name="right_joint_7" type="continuous">
+    <origin xyz="0.0036 -0.017 -0.03405" rpy="0 0 0" />
+    <parent link="right_link_6" />
+    <child link="right_link_7" />
+    <axis xyz="-1.0 0 0" />
+  </joint>
+  <joint name="left_arm_base_joint" type="fixed">
+    <origin xyz="-0.07713 -0.010924062211 0.607790877873" rpy="0 0 0" />
+    <parent link="base_link" />
+    <child link="left_arm_base" />
+  </joint>
+  <joint name="left_joint_1" type="continuous">
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <parent link="left_arm_base" />
+    <child link="left_link_1" />
+    <axis xyz="1.0 0 0" />
+  </joint>
+  <joint name="left_joint_2" type="continuous">
+    <origin xyz="-0.05225 0.015 0" rpy="0 0 0" />
+    <parent link="left_link_1" />
+    <child link="left_link_2" />
+    <axis xyz="0 1.0 0" />
+  </joint>
+  <joint name="left_joint_3" type="continuous">
+    <origin xyz="0 -0.017 -0.14563" rpy="0 0 3.141592653589793" />
+    <parent link="left_link_2" />
+    <child link="left_link_3" />
+    <axis xyz="0 0 1.0" />
+  </joint>
+  <joint name="left_joint_4" type="continuous">
+    <origin xyz="-0.015 0 -0.05225" rpy="0 0 0" />
+    <parent link="left_link_3" />
+    <child link="left_link_4" />
+    <axis xyz="-1.0 0 0" />
+  </joint>
+  <joint name="left_joint_5" type="continuous">
+    <origin xyz="0.017 0 -0.17563" rpy="0 0 -3.141592653589793" />
+    <parent link="left_link_4" />
+    <child link="left_link_5" />
+    <axis xyz="0 0 1.0" />
+  </joint>
+  <joint name="left_joint_6" type="continuous">
+    <origin xyz="0 0.015 -0.05225" rpy="0 0 0" />
+    <parent link="left_link_5" />
+    <child link="left_link_6" />
+    <axis xyz="0 1.0 0" />
+  </joint>
+  <joint name="left_joint_7" type="continuous">
+    <origin xyz="-0.0036 -0.017 -0.03405" rpy="0 0 0" />
+    <parent link="left_link_6" />
+    <child link="left_link_7" />
+    <axis xyz="1.0 0 0" />
+  </joint>
+</robot>

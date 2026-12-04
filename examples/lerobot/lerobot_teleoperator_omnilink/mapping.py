@@ -1,5 +1,5 @@
 # Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 
 """主臂关节角 → 从臂动作。三种方式:
 

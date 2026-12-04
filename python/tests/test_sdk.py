@@ -1,17 +1,20 @@
 # Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 
 import sys
+import re
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from fake_device import FakeDevice, angle_payload, zero_status_payload  # noqa: E402
 
-from omnilink import ErrorCode, OmniLink, Unwrapper, ZeroCommandError  # noqa: E402
+from omnilink import ErrorCode, Unwrapper, ZeroCommandError  # noqa: E402
 from omnilink import device  # noqa: E402
+from omnilink.device import OmniLink  # noqa: E402
 from omnilink import protocol as p  # noqa: E402
 
 ANGLE_FIXTURES = {
@@ -32,7 +35,7 @@ def test_angle_frame_matches_firmware_layout():
     for side, payload in ANGLE_FIXTURES.items():
         f = p.parse_angle(bytes.fromhex(payload))
         assert f.side == side and f.usb_sequence == 42
-        assert f.zero_revision == 3 and f.snapshot_sequence == 7
+        assert f._zero_revision == 3 and f.snapshot_sequence == 7
         assert list(f.angle_cdeg) == cdeg
         assert f.valid_mask == 0x5F
         assert f.angles_deg()[5] is None and f.angles_deg()[0] == 1.0
@@ -46,6 +49,20 @@ def test_parse_rejects_bad_crc_and_side_mismatch():
     payload[2] = 4                                   # 版本说左臂, 侧别字段说右臂
     payload[62:] = p.crc16(bytes(payload[:62])).to_bytes(2, "little")
     assert p.parse_angle(bytes(payload)) is None
+
+
+@pytest.mark.parametrize("filename", ["protocol.md", "protocol.zh-CN.md"])
+def test_public_wire_example_survives_split_reads_and_bad_crc(filename):
+    document = (Path(__file__).resolve().parents[2] / "docs" / filename).read_text(encoding="utf-8")
+    wire = bytes.fromhex(re.search(r"```text\n([0-9A-F\s]+)```", document).group(1))
+    damaged = bytearray(wire)
+    damaged[-2] ^= 1
+    splitter = p.FrameSplitter()
+    assert list(splitter.feed(damaged + wire[:13])) == [p.cobs_decode(damaged[:-1])]
+    assert p.parse_angle(p.cobs_decode(damaged[:-1])) is None
+    frame, = map(p.parse_angle, splitter.feed(wire[13:]))
+    assert (frame.side, frame.usb_sequence, frame.snapshot_time_us) == ("right", 42, 100000)
+    assert frame.angles_deg()[::-1] == (1, -2, None, -4, 5, -6, 7)
 
 
 def test_zero_command_matches_firmware_layout():
@@ -63,6 +80,49 @@ def test_splitter_resyncs_after_garbage():
     assert frames == [good]
 
 
+def test_angle_pair_is_independent_after_a_dropped_or_corrupt_packet():
+    # ESP32-produced sample crosses both timestamp/sequence and angle rollovers.
+    packet = bytes.fromhex(
+        "445001565aa50340fffffffff0ffffff00000000ffffffff00000000f0ffffff"
+        "ffffffffffffffffffffffffffff4f464f464f464f464f464f464f46007f01000000"
+        "3c013c0102020202020202020202020202029c03"
+    )
+    wire = p.frame_wire(packet)
+    lost_or_damaged = bytearray(packet)
+    lost_or_damaged[-3] ^= 1
+    splitter = p.FrameSplitter()
+    stream = p.frame_wire(lost_or_damaged) + wire
+    assert list(splitter.feed(stream[:-8])) == []
+    first, second = map(p.parse_angle, splitter.feed(stream[-8:]))
+    assert first.usb_sequence == 0xffffffff
+    assert second.usb_sequence == second.snapshot_sequence == 0
+    assert second.device_time_us == second.snapshot_time_us == 300
+    assert second.raw16 == (1,) * 7
+    assert second.angle_cdeg == (-17999,) * 7
+
+
+def test_magnetic_reports_are_side_specific_and_clear():
+    fake = FakeDevice()
+    with OmniLink(fake) as dev:
+        fake.emit_both()
+        dev.wait_for_data(timeout=1)
+        report = bytearray(64)
+        report[:8] = b"MG\x01\x40\x01\x05\x03\x04"
+        report[62:] = p.crc16(report[:62]).to_bytes(2, "little")
+        fake._push(p.frame_wire(report))
+        _wait(lambda: len(dev.get_with_diagnostics("left")[1]) == 2)
+        assert [(issue.code, issue.axis_mask) for issue in dev.get_with_diagnostics("left")[1]] == [
+            (ErrorCode.ENCODER_MAGNET_HIGH, 1),
+            (ErrorCode.ENCODER_MAGNET_LOW, 4),
+        ]
+        assert not dev.get_with_diagnostics("right")[1]
+        report[5] = 0
+        assert p.parse_magnetic(report) is None
+        report[62:] = p.crc16(report[:62]).to_bytes(2, "little")
+        fake._push(p.frame_wire(report))
+        _wait(lambda: not dev.get_with_diagnostics("left")[1])
+
+
 def test_device_reads_both_sides_and_counts_gaps():
     fake = FakeDevice()
     with OmniLink(fake, heartbeat_s=0.05) as dev:
@@ -75,6 +135,23 @@ def test_device_reads_both_sides_and_counts_gaps():
         assert dev.stats.sequence_gaps["right"] == 1
         time.sleep(0.15)
     assert b"\x00" in fake.received                  # 心跳
+
+
+def test_received_frame_age_uses_high_resolution_clock(monkeypatch):
+    counter_ns = 50_000_000
+    monkeypatch.setattr(device, "time", SimpleNamespace(
+        monotonic=lambda: 100.0,
+        perf_counter_ns=lambda: counter_ns,
+    ))
+    fake = FakeDevice()
+    with OmniLink(fake) as dev:
+        fake.emit("right")
+        _wait(lambda: dev.get("right") is not None)
+        reading = dev.get("right")
+        counter_ns += 3_250_000
+        assert reading.received_at == 100.0
+        assert reading.age == pytest.approx(0.00325)
+        assert device.ArmReading(reading.frame, 99.5).age == 0.5
 
 
 def test_diagnostics_for_no_data_stale_and_encoder_faults():
@@ -98,8 +175,9 @@ def test_diagnostics_for_no_data_stale_and_encoder_faults():
         _wait(lambda: reading.age > 0)
         reading, (issue,) = dev.get_with_diagnostics("left", max_age=0)
         assert reading is None and issue.code == ErrorCode.STALE_ANGLE_DATA
+        fake.seq["left"] = 2  # Continue after the explicitly injected sample 1.
         fake.emit("left")
-        _wait(lambda: dev.get("left").frame.usb_sequence == 0)
+        _wait(lambda: dev.get("left").frame.usb_sequence == 2)
         assert dev.get_with_diagnostics("left")[1] == ()
 
 
@@ -127,7 +205,7 @@ def test_zero_roundtrip():
     fake.angles["left"] = [1000] * 7
     with OmniLink(fake) as dev:
         st = dev.zero("left")
-        assert st.ok and st.active_mask == 0x7F and st.revision == 1
+        assert st.ok and st.active_mask == 0x7F and st._revision == 1
         fake.emit("left")
         _wait(lambda: dev.get("left") is not None)
         assert dev.get("left").frame.angles_deg() == (0.0,) * 7

@@ -1,5 +1,5 @@
 # Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 
 """角度展开: 设备输出单圈 [-180, 180), 逆解与机器人控制需要连续角 (不在 ±180° 处跳)。"""
 from __future__ import annotations

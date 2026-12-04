@@ -23,10 +23,10 @@ python -m pip install ./python "./examples/lerobot[ik]"
 安装从臂对应的 LeRobot 机器人插件。将 `YOUR_ROBOT_TYPE` 和 `YOUR_ROBOT_PORT` 换成该插件支持的类型和端口。
 
 ```bash
-lerobot-teleoperate --teleop.type=omnilink --teleop.id=lite --teleop.port=COM12 --robot.type=YOUR_ROBOT_TYPE --robot.port=YOUR_ROBOT_PORT
+lerobot-teleoperate --teleop.type=omnilink --teleop.id=lite --teleop.service_url=http://127.0.0.1:8790 --robot.type=YOUR_ROBOT_TYPE --robot.port=YOUR_ROBOT_PORT
 ```
 
-省略 `--teleop.port` 可自动查找一台主臂。默认输出双臂数据，`--teleop.arms=left` 或 `--teleop.arms=right` 可选择单臂。
+启动 LeRobot 前，先用主臂串口启动 OmniLink 服务。服务默认地址是 `http://127.0.0.1:8790`。默认输出双臂数据，`--teleop.arms=left` 或 `--teleop.arms=right` 可选择单臂。
 
 | 输出方式 | 如何使用 |
 | --- | --- |
@@ -41,4 +41,4 @@ lerobot-teleoperate --teleop.type=omnilink --teleop.id=lite --teleop.port=COM12 
 ### 录制和标定
 
 - 使用 `lerobot-record` 录制时，沿用相同的 `--teleop.*` 和 `--robot.*` 参数，并按 LeRobot 要求提供数据集参数。
-- 需要重新设置主臂零位时，在 URDF 零位姿态执行 `lerobot-calibrate --teleop.type=omnilink --teleop.id=lite --teleop.port=COM12`，按提示确认。零位保存在设备中。
+- 需要重新设置主臂零位时，在 URDF 零位姿态执行 `lerobot-calibrate --teleop.type=omnilink --teleop.id=lite`，按提示确认。零位保存在设备中。

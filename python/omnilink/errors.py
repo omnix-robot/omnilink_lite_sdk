@@ -1,5 +1,5 @@
 # Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 
 """Stable SDK codes for serial, angle-data and zero-command errors."""
 from dataclasses import dataclass
@@ -22,6 +22,8 @@ class ErrorCode(str, Enum):
     ENCODER_NACK = "ENCODER_NACK"
     ENCODER_BUS_ERROR = "ENCODER_BUS_ERROR"
     ENCODER_INVALID = "ENCODER_INVALID"
+    ENCODER_MAGNET_HIGH = "ENCODER_MAGNET_HIGH"
+    ENCODER_MAGNET_LOW = "ENCODER_MAGNET_LOW"
     ZERO_STORAGE_UNAVAILABLE = "ZERO_STORAGE_UNAVAILABLE"
     ZERO_STORAGE_LOAD_ERROR = "ZERO_STORAGE_LOAD_ERROR"
     ZERO_REPLY_TIMEOUT = "ZERO_REPLY_TIMEOUT"
