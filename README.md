@@ -2,8 +2,6 @@
 
 <p align="center"><strong>USB host SDK for the OMNILINK LITE dual-arm leader</strong></p>
 
-The SDK 1.0.7 wheels for Windows x64 and Linux x64 and the URDF 1.0.0 archive are available on the [release page](https://github.com/omnix-robot/omnilink_lite_sdk/releases/tag/v1.0.7). The [URDF and STL meshes](models/omnix_assembly_description/) use the same BSD-3-Clause license as the SDK.
-
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center">
