@@ -68,6 +68,12 @@ def _angles(packet):
     values = struct.unpack_from("<7h", frame, 42)
     if any(v < -18000 or v >= 18000 for v in values):
         return None
+    values = tuple(
+        value + (36000 if value < 0 else -36000) if frame[60] & (1 << slot) else value
+        for slot, value in enumerate(values)
+    )
+    if any(v < -32768 or v > 32767 for v in values):
+        return None
     # USB slots run from handle to base. Public joint order is J1 through J7.
     joints = tuple(values[i] / 100 if frame[57] & (1 << i) else None for i in reversed(range(7)))
     return ("left" if side_id else "right"), joints

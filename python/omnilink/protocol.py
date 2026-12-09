@@ -102,7 +102,7 @@ class AngleFrame:
     snapshot_sequence: int          # 采集轮次序号
     snapshot_time_us: int           # 采集轮次时刻
     raw16: Tuple[int, ...]          # 7 轴输入原始值
-    angle_cdeg: Tuple[int, ...]     # 7 轴零位校正角度, 0.01°, [-18000, 18000)
+    angle_cdeg: Tuple[int, ...]     # 7 轴零位校正后的连续角度，单位 0.01°
     zero_active_mask: int
     valid_mask: int
     storage_flags: int
@@ -147,7 +147,7 @@ def parse_angle(frame: bytes) -> Optional[AngleFrame]:
     if frame[2] not in (3, 4) or not _crc_ok(frame):
         return None
     # f: 0 同步头, 1 版本, 2 长度, 3 USB 序号, 4 发送时刻, 5 零位版本, 6 采集序号, 7 侧别,
-    #    8 采集时刻, 9..15 raw16, 16..22 角度, 23 零偏掩码, 24 有效, 25 NVS, 26 NACK, 27 保留, 28 总线错误
+    #    8 采集时刻, 9..15 raw16, 16..22 单圈角, 23 零偏, 24 有效, 25 NVS, 26 NACK, 27 跨圈, 28 总线错误
     f = _ANGLE.unpack(frame)
     side = "left" if f[1] == 4 else "right"
     if f[7] != (1 if side == "left" else 0):    # 偏移 20: 侧别字段, 与版本号互相校验
@@ -155,6 +155,14 @@ def parse_angle(frame: bytes) -> Optional[AngleFrame]:
     angles = f[16:23]
     if min(angles) < -18000 or max(angles) >= 18000:
         return None
+    extended_mask = f[27]
+    if extended_mask:
+        angles = tuple(
+            angle + (36000 if angle < 0 else -36000) if extended_mask & (1 << slot) else angle
+            for slot, angle in enumerate(angles)
+        )
+        if min(angles) < -32768 or max(angles) > 32767:
+            return None
     return AngleFrame(side=side, usb_sequence=f[3], device_time_us=f[4], _zero_revision=f[5],
                       snapshot_sequence=f[6], snapshot_time_us=f[8], raw16=f[9:16],
                       angle_cdeg=angles, zero_active_mask=f[23], valid_mask=f[24],

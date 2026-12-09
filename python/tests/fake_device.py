@@ -12,12 +12,12 @@ from omnilink import protocol as p
 
 
 def angle_payload(side, seq, cdeg, valid=0x7F, zero_rev=0, zero_mask=0, snap_seq=None, raw16=None,
-                  *, storage_flags=3, nack=0, bus_error=0):
+                  *, storage_flags=3, nack=0, bus_error=0, extended_mask=0):
     raw16 = raw16 or [0] * 7
     body = struct.pack("<2sBBII4I7H7h6B", p.ANGLE_SYNC, p.ANGLE_VERSION[side], 64, seq,
                        int(time.monotonic() * 1e6) & 0xFFFFFFFF, zero_rev,
                        seq if snap_seq is None else snap_seq, 1 if side == "left" else 0, 0,
-                       *raw16, *cdeg, zero_mask, valid, storage_flags, nack, 0, bus_error)
+                       *raw16, *cdeg, zero_mask, valid, storage_flags, nack, extended_mask, bus_error)
     return body + struct.pack("<H", p.crc16(body))
 
 

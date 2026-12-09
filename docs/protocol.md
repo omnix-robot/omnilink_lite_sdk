@@ -19,8 +19,10 @@ This public USB specification supports independent implementations in any langua
 | 4, 8, 12, 16, 20, 24 | 4 each | USB frame counter, send time, zero revision, sample counter, side (right 0, left 1), sample time |
 | 28 | 14 | Raw values of the seven axes, `uint16` each |
 | 42 | 14 | Zero-corrected angles of the seven axes, `int16` each, in 0.01°, range `[-18000, 18000)` |
-| 56–61 | 1 each | Zero-applied mask, valid-axis mask, storage flags, no-acknowledge mask, reserved, bus-error mask |
+| 56–61 | 1 each | Zero-applied mask, valid-axis mask, storage flags, no-acknowledge mask, continuous angle extension mask, bus-error mask |
 | 62 | 2 | CRC |
+
+Bits 0–6 at offset 60 correspond to J7–J1. For each set bit, add 36000 to a negative single-turn value or subtract 36000 from a nonnegative value. This restores continuity across ±180°. Read the single-turn value directly for clear bits. Continuous output saturates at −327.68° and +327.67°. Older firmware sends a zero extension mask.
 
 Timestamps are the lower 32 bits of the device microsecond counter. On both arms, J1 (`0x21`) is nearest the controller and J7 (`0x27`) is at the handle. USB and the local service report slots in address order `0x27`–`0x21`, with bits 0–6 corresponding to J7–J1. The Python and C++ `Client` APIs expose J1–J7 order, with bit 0 representing J1. In the storage flags, bit 0 means available, bit 1 means a saved zero exists, and bit 2 means a load error.
 

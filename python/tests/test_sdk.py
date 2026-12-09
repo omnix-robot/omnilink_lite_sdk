@@ -51,6 +51,21 @@ def test_parse_rejects_bad_crc_and_side_mismatch():
     assert p.parse_angle(bytes(payload)) is None
 
 
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_continuous_angle_crosses_half_turn_in_both_directions(side):
+    splitter = p.FrameSplitter()
+    for seq, (values, extended, expected) in enumerate([
+        ((17999, -17999), 0x00, (17999, -17999)),
+        ((-18000, -18000), 0x01, (18000, -18000)),
+        ((-17999, 17999), 0x03, (18001, -18001)),
+        ((-18000, -18000), 0x01, (18000, -18000)),
+        ((17999, -17999), 0x00, (17999, -17999)),
+    ]):
+        frame = angle_payload(side, seq, (*values, 0, 0, 0, 0, 0), extended_mask=extended)
+        decoded, = map(p.parse_angle, splitter.feed(p.frame_wire(frame)))
+        assert decoded.angle_cdeg[:2] == expected
+
+
 @pytest.mark.parametrize("filename", ["protocol.md", "protocol.zh-CN.md"])
 def test_public_wire_example_survives_split_reads_and_bad_crc(filename):
     document = (Path(__file__).resolve().parents[2] / "docs" / filename).read_text(encoding="utf-8")

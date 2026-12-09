@@ -53,6 +53,24 @@ class HistorySerial(FakeDevice):
         return len(wire)
 
 
+def test_j2_continuous_angles_reach_live_feedback_and_chart_samples():
+    with OmniLink(HistorySerial(), heartbeat_s=10) as device:
+        device._dispatch(identity(8))
+        expected = {
+            "left": (17999, 18000, 18001),
+            "right": (-17999, -18000, -18001),
+        }
+        for side, trajectory in expected.items():
+            for seq, angle in enumerate(trajectory, 1):
+                wrapped = (angle + 18000) % 36000 - 18000
+                joints = (0, 0, 0, 0, 0, wrapped, 0)
+                packet = angle_payload(side, seq, joints, extended_mask=0x20 if angle != wrapped else 0)
+                device._dispatch(packet)
+                assert device.get(side).frame.angles_deg()[5] == angle / 100
+            result = device.read_samples(side)
+            assert [sample["angle_cdeg"][1] for sample in result["samples"]] == list(trajectory)
+
+
 def test_usb_recovers_ordered_pages_and_delayed_frame_cannot_rewind_latest():
     with OmniLink(HistorySerial(), heartbeat_s=10) as device:
         device._dispatch(raw(600))
