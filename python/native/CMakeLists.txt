@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
-project(omnilink_c_sdk VERSION 1.0.6 LANGUAGES C)
+project(omnilink_c_sdk VERSION 1.0.9 LANGUAGES C)
 
 if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "The OmniLink C SDK supports Windows and Linux")
 endif()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(model_urdf "${CMAKE_CURRENT_SOURCE_DIR}/../web/public/urdf/omnilink_lite.urdf")
+set(model_urdf "${CMAKE_CURRENT_SOURCE_DIR}/../omnilink/omnilink_lite.urdf")
 set(model_include "${CMAKE_CURRENT_BINARY_DIR}/model.inc")
 add_custom_command(
     OUTPUT "${model_include}"

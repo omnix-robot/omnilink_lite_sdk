@@ -1,8 +1,24 @@
 # 更新日志
 
-## 1.0.7
+## 待发布
+
+## 1.0.9
+
+- Python、C 和 C++ 支持读取单臂或双臂缩放后的关节角度、对齐主臂姿态，以及查询倍率和离合状态。
+- LeRobot 可将缩放后的输出传给现有逆解。对齐会改变目标角度，请先暂停跟随并释放离合。
+- 网页工作台已独立，SDK 安装包只保留设备服务、开发接口和运动学模型。升级后请重启采集服务。
+
+English
+
+- Read scaled joint angles for one or both arms, align output to the leader pose, and check the scale and clutch state in Python, C and C++.
+- LeRobot can pass scaled angles to your existing IK solver. Alignment changes the target angles. Pause following and release the clutch first.
+- The web app is now separate. The SDK includes the device service, APIs and kinematic model. Restart the collector after updating.
+
+## 1.0.8
 
 - 修复关节角度跨过 ±180° 时，工作台读数和曲线跳变的问题。
+
+## 1.0.7
 
 - SDK 与 OmniLink Lite 模型采用 BSD-3-Clause 许可证，工作台导出的 URDF 压缩包附带许可全文。
 
@@ -16,3 +32,39 @@
 - 运行日志中的事件码使用正文颜色。
 - 工作台更新页提供控制器、URDF 和 SDK 更新。
 - 顶栏按钮改为「运行日志」，按钮旁的记录数已移除。
+
+## 1.0.6
+
+- 在工作台点击检查更新即可查看最新版本。
+
+## 1.0.5
+
+- 在顶栏点击「错误日志」即可打开或收起日志，并查看最近记录数。
+- 编码器逐轴检查。只要有一个需要更新，就能开始升级；其余已是最新或更高版本的编码器会自动跳过。
+
+## 1.0.4
+
+- 无法识别已连接控制器的固件时，工作台只提示「当前固件不支持在线升级」。
+
+## 1.0.3
+
+- 在「设备连接」中选择 USB 或 Wi-Fi。在「设备概况」配好网络后，可以直接点「切换到 Wi-Fi」。
+- 打开「设备概况」即可看到网络详情，移除了「反馈详情」。正式版移除了调试启动入口。
+- 检查更新时，如果已经是最新版本，只显示「已是当前渠道最新版本」。
+- 旧控制器已连接但无法匹配在线更新时，工作台会说明原因和下一步。
+
+## 1.0.2
+
+- 在工作台检查更新时，可以看到该版本新增或改进了什么。已安装最新版本时也能查看。
+
+## 1.0.1
+
+- 检查更新时，工作台会自动匹配控制器型号。选择本地固件时也会核对型号，避免装错。
+
+## 1.0.0
+
+- 工作台可分别检查和更新控制器、编码器、URDF 和 SDK。安装前可以看到当前版本、可用版本和下载大小。
+- 编码器支持一次更新双臂全部 14 个关节，每个关节的更新结果都可以查看。
+- 更新 URDF 后，工作台会加载新模型。更新 SDK 后，工作台会自动重新打开。
+
+<!-- 后续每次有用户可见的改动，先记入“待发布”。打标签前移到对应版本，用用户能完成什么或改善了什么来描述。 -->

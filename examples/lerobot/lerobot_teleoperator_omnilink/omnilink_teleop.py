@@ -35,10 +35,13 @@ class OmniLinkTeleop(Teleoperator):
         self.sides = ARMS[config.arms]
         self.mapping = (Mapping.load(Path(config.mapping), self.sides) if config.mapping
                         else Mapping.raw(self.sides, config.unit))
+        if config.device_scale and self.mapping.mode == "raw":
+            raise ValueError("使用缩放后的输出需要 joint 或 ik 映射，raw 保留实测角度")
         self._dev: Optional[omnilink.Client] = None
         self._mappers: Dict[str, ArmMapper] = {}
         self._unwrap = {s: Unwrapper(omnilink.AXES) for s in self.sides}
         self._previous_reading: Dict[str, omnilink.ArmReading] = {}
+        self._scaled_actions: Dict[str, tuple[List[float], Dict[str, float]]] = {}
         self._warned_invalid: Dict[str, float] = {}
 
     # ---------------------------------------------------------------- 接口描述
@@ -65,6 +68,9 @@ class OmniLinkTeleop(Teleoperator):
             if not self.is_calibrated and calibrate:
                 self.calibrate()
             self.configure()
+            if self.config.device_scale:
+                self._dev.read_scaled_arms(self.sides, timeout=self.config.connect_timeout_s,
+                                           max_age=self.config.stale_timeout_s)
         except BaseException:
             self.disconnect()
             raise
@@ -93,6 +99,10 @@ class OmniLinkTeleop(Teleoperator):
         self._dev.wait_for_data(self.sides, timeout=self.config.connect_timeout_s)
 
     def configure(self) -> None:
+        self._previous_reading.clear()
+        self._scaled_actions.clear()
+        for unwrap in self._unwrap.values():
+            unwrap.reset()
         self._mappers = {s: ArmMapper(self.mapping, s) for s in self.sides}
 
     # ---------------------------------------------------------------- 数据
@@ -100,6 +110,15 @@ class OmniLinkTeleop(Teleoperator):
         if not self.is_connected:
             raise ConnectionError(f"{self} 未连接" + (f": {self._dev.error}" if self._dev and self._dev.error else ""))
         action: Dict[str, float] = {}
+        if self.config.device_scale:
+            leaders = self._dev.read_scaled_arms(self.sides, timeout=0, max_age=self.config.stale_timeout_s)
+            for side, leader in leaders.items():
+                # Avoid iterating the IK solver on an unchanged input, including gain-only changes.
+                cached = self._scaled_actions.get(side)
+                if cached is None or cached[0] != leader:
+                    self._scaled_actions[side] = (leader, self._mappers[side](leader))
+                action.update(self._scaled_actions[side][1])
+            return action
         for side in self.sides:
             action.update(self._mappers[side](self._leader_deg(side)))
         return action
@@ -108,9 +127,24 @@ class OmniLinkTeleop(Teleoperator):
         for mapper in self._mappers.values():
             mapper.set_follower_state(feedback)
 
-    def reengage(self) -> None:
-        """ik 模式下重新接合 (下一拍按从臂当前姿态重新选分支)。"""
+    def align_to_real(self) -> Dict[str, List[float]]:
+        """暂停跟随后将所选各臂的缩放输出对齐真实姿态，返回 J1–J7 角度（度）。"""
+        if not self.config.device_scale:
+            raise ValueError("对齐缩放后的输出需要启用 device_scale")
+        if not self.is_connected:
+            raise ConnectionError("请先连接设备")
+        angles = self._dev.align_arms_to_real(self.sides, timeout=0, max_age=self.config.stale_timeout_s)
+        self._scaled_actions.clear()
         for mapper in self._mappers.values():
+            mapper.reengage()
+        return angles
+
+    def reengage(self) -> None:
+        """暂停跟随后显式重新接合，按当前姿态重新建立缩放起点和逆解分支。"""
+        self._scaled_actions.clear()
+        for side, mapper in self._mappers.items():
+            if self.config.device_scale and self._dev is not None:
+                self._dev.reset_scaled_joints(side)
             mapper.reengage()
 
     def _leader_deg(self, side: str) -> List[float]:

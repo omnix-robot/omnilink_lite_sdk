@@ -50,7 +50,7 @@ def _discover_service(deadline):
             if family in ("4", "6") and port.isascii() and port.isdecimal() and len(port) <= 5 and 0 < int(port) <= 65535:
                 host = "[::1]" if family == "6" else "127.0.0.1"
                 urls.append(f"http://{host}:{port}")
-    # Also recognize workbenches started before endpoint registration existed.
+    # Also recognize services started before endpoint registration existed.
     urls.extend((DEFAULT_URL, "http://127.0.0.1:8792"))
     fallback = None
     best_rank = 0

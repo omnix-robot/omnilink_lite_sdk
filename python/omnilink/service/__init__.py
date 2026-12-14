@@ -1,6 +1,5 @@
 import asyncio
 import ipaddress
-import json
 import os
 import zipfile
 from contextlib import asynccontextmanager, suppress
@@ -11,15 +10,15 @@ from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 from omnilink.errors import SDKTimeoutError
 from omnilink.kinematics import forward_kinematics
-from omnilink.models import MODEL_FILE
+from omnilink.models import BUNDLED_URDF, MODEL_FILE
 from omnilink.samples import SampleHistoryError
 from pydantic import BaseModel, Field, FiniteFloat
 
 from .binary_feedback import BinaryFeedback
+from .motion import MotionSession
 from .device import DeviceManager, ZeroWriteUnconfirmed
 from .error_log import ErrorLog, LOG_LIMIT, VISIBLE_LIMIT, default_path
 from .journal_sync import sync_journal
@@ -29,8 +28,6 @@ from .local_package import receive_package
 from .release_catalog import with_notes
 from . import esp32_upgrade
 from .upgrade import UpgradeManager
-
-WORKBENCH_RATE_HZ = 60
 
 
 def is_loopback(host):
@@ -74,29 +71,15 @@ class ModelInstall(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-def default_frontend() -> Path | None:
-    service_dir = Path(__file__).resolve().parent
-    for candidate in (service_dir / "workbench", service_dir.parents[1] / "web" / "dist"):
-        if (candidate / "index.html").is_file():
-            return candidate
-    return None
-
-
-def create_app(*, frontend: Path | None = None, demo: bool | None = None,
+def create_app(*, demo: bool | None = None,
                serial_port: str | None = None, log_path: Path | None = None,
                feedback_port: int = 0, collector: bool = False, shared: bool = False) -> FastAPI:
-    if frontend is None:
-        frontend = default_frontend()
     demo = os.getenv("OMNILINK_DEMO") == "1" if demo is None else demo
     serial_port = serial_port or os.getenv("OMNILINK_SERIAL_PORT")
     loop = None
     feedback_updated = None
     feedback_clients = 0
     stream_clients = 0
-    workbench_task = None
-    workbench_clients = 0
-    workbench_frame = None
-    workbench_updated = asyncio.Event()
 
     def notify_feedback():
         nonlocal feedback_updated
@@ -115,51 +98,9 @@ def create_app(*, frontend: Path | None = None, demo: bool | None = None,
             with suppress(RuntimeError):
                 running_loop.call_soon_threadsafe(dispatch_feedback)
 
-    async def publish_workbench():
-        nonlocal workbench_frame, workbench_updated
-        running_loop = asyncio.get_running_loop()
-        interval = 1 / WORKBENCH_RATE_HZ
-        next_tick = running_loop.time()
-        references = {}
-        reference_epochs = {"left": 0, "right": 0}
-        while True:
-            snapshot = manager.snapshot(references)
-            snapshot["rate_hz"] = WORKBENCH_RATE_HZ
-            for side, arm in snapshot["arms"].items():
-                if arm.pop("reference_changed", False):
-                    reference_epochs[side] += 1
-                arm["reference_epoch"] = reference_epochs[side]
-            workbench_frame = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
-            workbench_updated.set()
-            workbench_updated = asyncio.Event()
-            next_tick = max(next_tick + interval, running_loop.time() + interval / 2)
-            await asyncio.sleep(max(0.0, next_tick - running_loop.time()))
-
-    async def send_workbench(socket):
-        nonlocal workbench_task, workbench_clients, workbench_frame
-        workbench_clients += 1
-        if workbench_task is None:
-            workbench_task = asyncio.create_task(publish_workbench())
-        previous = None
-        try:
-            while True:
-                current = workbench_frame
-                if current is None or current is previous:
-                    await workbench_updated.wait()
-                    continue
-                previous = current
-                await asyncio.wait_for(socket.send_text(current), timeout=2)
-        finally:
-            workbench_clients -= 1
-            if workbench_clients == 0:
-                task, workbench_task = workbench_task, None
-                workbench_frame = None
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-
     manager = DeviceManager(demo, on_frame)
-    from .shared import SharedWorkbench
-    gateway = SharedWorkbench(serial_port, log_path) if shared else None
+    from .shared import SharedCollector
+    gateway = SharedCollector(serial_port, log_path) if shared else None
     binary = BinaryFeedback(manager)
     error_log = ErrorLog(log_path or Path(os.getenv("OMNILINK_ERROR_LOG") or default_path()))
     upgrade = UpgradeManager(manager, error_log)
@@ -201,7 +142,7 @@ def create_app(*, frontend: Path | None = None, demo: bool | None = None,
 
     @asynccontextmanager
     async def lifespan(app):
-        nonlocal loop, feedback_updated, workbench_updated
+        nonlocal loop, feedback_updated
         if gateway:
             await gateway.start(feedback_port)
             try:
@@ -211,7 +152,6 @@ def create_app(*, frontend: Path | None = None, demo: bool | None = None,
             return
         loop = asyncio.get_running_loop()
         feedback_updated = asyncio.Event()
-        workbench_updated = asyncio.Event()
         error_log.open()
         tasks = ()
         try:
@@ -304,8 +244,7 @@ def create_app(*, frontend: Path | None = None, demo: bool | None = None,
         except SampleHistoryError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
 
-    urdf = frontend / "urdf" / MODEL_FILE if frontend is not None else None
-    models = ModelUpdates(urdf if urdf is not None and urdf.is_file() else None)
+    models = ModelUpdates(BUNDLED_URDF)
 
     @app.get("/api/model")
     async def model_info():
@@ -565,6 +504,35 @@ def create_app(*, frontend: Path | None = None, demo: bool | None = None,
             raise HTTPException(409, str(exc)) from exc
 
 
+    @app.websocket("/ws/motion")
+    async def motion_output(socket: WebSocket):
+        nonlocal stream_clients
+        if not same_origin(socket):
+            await socket.close(code=1008)
+            return
+        if gateway:
+            await gateway.websocket(socket, socket.url.path)
+            return
+        await socket.accept()
+        stream_clients += 1
+        session = MotionSession(manager)
+        try:
+            while True:
+                try:
+                    request = await socket.receive_json()
+                    if not isinstance(request, dict):
+                        raise ValueError("Invalid motion request")
+                    reply = session.query(request.get("mask"), request.get("align"), request.get("engaged"))
+                except (ValueError, TimeoutError, ConnectionError) as exc:
+                    reply = {"error": str(exc)}
+                await asyncio.wait_for(socket.send_json(reply), timeout=2)
+        except (WebSocketDisconnect, OSError, TimeoutError):
+            pass
+        finally:
+            stream_clients -= 1
+            with suppress(RuntimeError, OSError, WebSocketDisconnect):
+                await socket.close()
+
     @app.websocket("/ws/telemetry")
     async def telemetry(socket: WebSocket):
         await stream(socket, fast=False)
@@ -573,11 +541,7 @@ def create_app(*, frontend: Path | None = None, demo: bool | None = None,
     async def feedback(socket: WebSocket):
         await stream(socket, fast=True)
 
-    @app.websocket("/ws/workbench")
-    async def workbench(socket: WebSocket):
-        await stream(socket, fast=False, shared=True)
-
-    async def stream(socket: WebSocket, *, fast: bool, shared: bool = False):
+    async def stream(socket: WebSocket, *, fast: bool):
         nonlocal feedback_clients, stream_clients
         if not same_origin(socket):
             await socket.close(code=1008)
@@ -591,15 +555,17 @@ def create_app(*, frontend: Path | None = None, demo: bool | None = None,
             feedback_clients += 1
 
         async def send():
-            if shared:
-                await send_workbench(socket)
-                return
             loop = asyncio.get_running_loop()
             next_tick = loop.time()
             reference_revisions = {}
             while True:
                 updated = feedback_updated
-                await asyncio.wait_for(socket.send_json(manager.snapshot(reference_revisions)), timeout=2)
+                snapshot = manager.snapshot(reference_revisions)
+                if fast and manager.device is not None and snapshot["state"] == "connected":
+                    motion = manager.device.motion_snapshot()
+                    if motion is not None and manager.generation == snapshot["generation"]:
+                        snapshot["motion"] = motion
+                await asyncio.wait_for(socket.send_json(snapshot), timeout=2)
                 if fast and updated is not None:
                     with suppress(TimeoutError):
                         await asyncio.wait_for(updated.wait(), timeout=0.04)
@@ -630,12 +596,5 @@ def create_app(*, frontend: Path | None = None, demo: bool | None = None,
 
 
     register_self_update(app, manager, local_control, require_same_origin, default_path().parent)
-
-    if not collector and frontend is not None and frontend.is_dir():
-        @app.get("/", include_in_schema=False)
-        async def index():
-            return FileResponse(frontend / "index.html", headers={"Cache-Control": "no-cache"})
-
-        app.mount("/", StaticFiles(directory=frontend), name="frontend")
 
     return app

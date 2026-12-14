@@ -1,11 +1,11 @@
-"""Forward kinematics for the OmniLink Lite workbench URDF."""
+"""Forward kinematics for the OmniLink Lite bundled URDF."""
 from functools import lru_cache
 from math import cos, hypot, isfinite, radians, sin
 from pathlib import Path
 from xml.etree import ElementTree
 
 from ._native import forward_pose, library
-from .models import MODEL_FILE, current_model
+from .models import BUNDLED_URDF, MODEL_FILE, current_model
 from .protocol import AXES, SIDES
 
 
@@ -64,15 +64,6 @@ def _chain(side, urdf):
     return parent, chain
 
 
-def _default_urdf():
-    package = Path(__file__).resolve().parent
-    model = Path("urdf") / MODEL_FILE
-    for folder in (package / "service" / "workbench", package.parent / "web" / "public"):
-        if (folder / model).is_file():
-            return folder / model
-    raise FileNotFoundError("OmniLink Lite URDF is missing")
-
-
 def forward_kinematics(side, angles_deg, *, urdf=None):
     """Return the terminal link pose in base_link. Angles are J1–J7 in degrees."""
     if side not in SIDES:
@@ -86,7 +77,7 @@ def forward_kinematics(side, angles_deg, *, urdf=None):
 
     if urdf is None and (active := current_model()) is not None:
         urdf = active[2] / MODEL_FILE
-    link, chain = _chain(side, Path(urdf) if urdf is not None else _default_urdf())
+    link, chain = _chain(side, Path(urdf) if urdf is not None else BUNDLED_URDF)
     if urdf is None:
         try:
             native = library()

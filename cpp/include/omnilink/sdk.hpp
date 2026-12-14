@@ -14,6 +14,10 @@ namespace omnilink {
 
 enum class Side { left, right };
 inline constexpr std::uint8_t all_axes_mask = 0x7f;
+using JointAngles = std::array<double, 7>;
+struct ArmAngles {
+    JointAngles right, left;
+};
 
 // One instance per calling thread. The serial port belongs to omnilink-service.
 class Client {
@@ -25,6 +29,14 @@ public:
 
     // Wait for the next feedback snapshot. Throws on timeout or connection loss.
     nlohmann::json read_feedback();
+    // Controller settings include scale, mode, normal, fine, clutch_mask and clutch_held.
+    nlohmann::json motion_profile();
+    // J1–J7 in degrees, anchored independently per client. Throws on stale data.
+    JointAngles read_scaled_joints(Side side = Side::right);
+    ArmAngles read_scaled_arms();
+    // Pause following first. Returns measured angles and retains the current gain.
+    JointAngles align_to_real(Side side = Side::right);
+    ArmAngles align_arms_to_real();
     nlohmann::json status() const;
     // Returns std::nullopt until the connected device has reported its identifier.
     std::optional<std::string> serial_number() const;

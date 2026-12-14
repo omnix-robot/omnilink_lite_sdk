@@ -53,7 +53,7 @@ def wait_for_exit(pid):
             if os.getppid() != pid:
                 return
             time.sleep(0.1)
-    raise TimeoutError("工作台未在规定时间内退出，安装已取消。")
+    raise TimeoutError("SDK 服务未在规定时间内退出，安装已取消。")
 
 
 def record(plan, state, error=None):
@@ -81,7 +81,7 @@ def start_and_wait(args, env, cwd, health_url):
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if process.poll() is not None:
-                raise RuntimeError(f"工作台启动退出，退出码 {process.returncode}。")
+                raise RuntimeError(f"SDK 服务启动退出，退出码 {process.returncode}。")
             try:
                 with opener.open(health_url, timeout=1) as response:
                     if "arms" in json.load(response):
@@ -89,7 +89,7 @@ def start_and_wait(args, env, cwd, health_url):
             except (OSError, ValueError):
                 pass
             time.sleep(0.2)
-        raise TimeoutError("工作台重启超时。")
+        raise TimeoutError("SDK 服务重启超时。")
     except BaseException:
         if process.poll() is None:
             process.terminate()
@@ -143,7 +143,7 @@ def main():
         try:
             lock_install(stream)
         except OSError:
-            sys.stdout.buffer.write("另一个工作台正在更新此 Python 环境。\n".encode())
+            sys.stdout.buffer.write("另一个SDK 服务正在更新此 Python 环境。\n".encode())
             sys.stdout.flush()
             return
         record(plan, "restarting")

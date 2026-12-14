@@ -48,7 +48,7 @@ def test_wheel_contents_must_match_release(tmp_path, monkeypatch, inner_version,
         wheel.writestr(prefix + "WHEEL", f"Tag: {inner_tag}\n")
         wheel.writestr(prefix + "METADATA", f"Name: omnilink-sdk\nVersion: {inner_version}\n")
         wheel.writestr("omnilink/omnilink_c.dll", b"MZ")
-        wheel.writestr("omnilink/service/workbench/index.html", "<html/>")
+        wheel.writestr("omnilink/omnilink_lite.urdf", "<robot/>")
     if valid:
         update.validate_wheel(path, "1.1.0")
     else:

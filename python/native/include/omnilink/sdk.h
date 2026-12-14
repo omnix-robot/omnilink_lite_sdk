@@ -98,6 +98,14 @@ typedef struct omnilink_pose {
     double orientation_xyzw[4];
 } omnilink_pose;
 
+typedef struct omnilink_motion_profile {
+    uint64_t boot;
+    uint32_t revision;
+    uint8_t normal, fine, mode, clutch_mask; /* integer percentages, mode 1 = fine */
+    double scale;
+    uint8_t clutch_held;
+} omnilink_motion_profile;
+
 typedef struct omnilink_wifi_info {
     uint8_t state, flags;
     int16_t rssi;
@@ -134,6 +142,20 @@ OMNILINK_API int32_t OMNILINK_CALL omnilink_serial_number(
 /* Read the service's current snapshot in one round trip. Details are present only
  * for arms with recent feedback. Arrays and masks are ordered J1 through J7. */
 OMNILINK_API int32_t OMNILINK_CALL omnilink_read_latest(omnilink_client *client, omnilink_feedback *feedback);
+/* Latest controller settings and per-handle scaled J1-J7 in degrees. Dual
+ * results use OMNILINK_RIGHT and OMNILINK_LEFT indices. Only updated on success.
+ * Pause following before alignment. A successful alignment returns measured
+ * angles and resets only the selected outputs, without changing device zero. */
+OMNILINK_API int32_t OMNILINK_CALL omnilink_get_motion_profile(omnilink_client *client,
+    omnilink_motion_profile *profile);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_read_scaled_joints(omnilink_client *client, uint32_t side,
+    double angles_deg[OMNILINK_AXES]);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_read_scaled_arms(omnilink_client *client,
+    double angles_deg[2][OMNILINK_AXES]);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_align_to_real(omnilink_client *client, uint32_t side,
+    double angles_deg[OMNILINK_AXES]);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_align_arms_to_real(omnilink_client *client,
+    double angles_deg[2][OMNILINK_AXES]);
 /* Wait for newer feedback or a state change since the last successful read.
  * timeout_ms is 0 through 60000, excluding transport overhead. Both read functions
  * leave the output untouched on error. A read after a transport failure reconnects. */

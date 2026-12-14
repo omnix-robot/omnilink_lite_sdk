@@ -13,11 +13,11 @@ from .public_device import Device, JointState
 from .device import ArmReading
 from .errors import Diagnostic, ErrorCode, LinkError, SDKTimeoutError, ZeroCommandError
 from .kinematics import forward_kinematics
-from .protocol import (ALL_AXES_MASK, AXES, SIDES, AngleFrame, ZeroStatus, parse_angle,
-                       parse_zero_status)
+from .protocol import (ALL_AXES_MASK, AXES, SIDES, AngleFrame, MotionProfile, ZeroStatus,
+                       parse_angle, parse_motion, parse_zero_status)
 from .unwrap import Unwrapper
 
 __all__ = ["Device", "JointState", "Client", "Feedback", "ServiceError", "ZeroResult", "ZeroUndo", "ArmReading", "AngleFrame", "forward_kinematics",
-           "ZeroStatus", "parse_angle", "parse_zero_status", "Unwrapper", "AXES", "SIDES",
+           "MotionProfile", "parse_motion", "ZeroStatus", "parse_angle", "parse_zero_status", "Unwrapper", "AXES", "SIDES",
            "ALL_AXES_MASK", "Diagnostic", "ErrorCode", "LinkError", "SDKTimeoutError", "ZeroCommandError"]
 __version__ = "0.2.0"

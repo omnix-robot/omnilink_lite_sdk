@@ -15,14 +15,13 @@
 OmniLink Lite publishes its USB serial protocol. The official SDK is a reference implementation with runnable examples.
 
 - **Implement the protocol** in your own language to read joint angles and magnetic diagnostics or work with joint offsets. A complete wire frame and expected angles are included for offline verification. [USB protocol](docs/protocol.md) · [Standalone USB reader](examples/portable_usb/omnilink_usb.py)
-- **Use the official SDK** to read angles, record ordered samples, or share a device with the workbench. [First reading](examples/read_joints.py)
+- **Use the official SDK** to read angles, record ordered samples or share a device among SDK clients. [First reading](examples/read_joints.py)
 
 | SDK | Entry point | Requirements | Platforms |
 | --- | --- | --- | --- |
 | [**Python**](python/) | `import omnilink` | Python 3.10+ | Windows · Linux · macOS |
 | [**C**](python/native/) | `omnilink::c` | C11, CMake 3.16+ | Windows · Linux |
 | [**C++**](cpp/) | `omnilink::sdk` | C++17, CMake 3.16+ | Windows · Linux |
-| [**Web workbench**](python/web/) | `omnilink-service` | Python 3.10+ and a browser | USB host and LAN clients |
 
 ## Quick start
 
@@ -35,32 +34,37 @@ with Device.open() as arm:
     print(arm.read_joints("right"))
 ```
 
-The list contains J1–J7 in degrees. Use `"left"` for the left arm. An invalid joint is `None`. The script and web workbench share one local collector. Either can close while the other continues receiving frames. The collector releases the device after its last user leaves and a short idle period expires. [Example](examples/read_joints.py) · [Architecture (Chinese)](docs/sdk-design.zh-CN.md)
+The list contains J1–J7 in degrees. Use `"left"` for the left arm. An invalid joint is `None`. SDK clients share a local collector that releases the device after the last client leaves. The standalone browser app connects directly to the controller. Use Wi-Fi in the browser when the SDK owns the USB port.
 
-### Open the workbench on your LAN
+### Remote SDK clients
 
-Run the following command on the computer connected to the arm. With the offline bundle, run it from the extracted directory.
+On a trusted LAN, start the API service on the computer connected to the arm.
 
 ```sh
 python -m omnilink.service.cli --host 0.0.0.0 --port 8792
 ```
 
-Open `http://127.0.0.1:8792/` on that computer. On a phone or another computer on the same LAN, open `http://<computer-LAN-IP>:8792/`. Use the computer’s address for the web page. The controller’s Wi-Fi address selects the device when using wireless feedback.
+Connect with `Client("http://<computer-LAN-IP>:8792")`. The browser app is distributed separately.
 
-### Device firmware updates
+### Updates
 
-Select Controller, URDF, or SDK in the update panel. Check for a release to see its version, download size and release notes. When up to date, the panel shows a single status message. Keep both arms stationary during firmware installation. Controller updates select the board model automatically. Local firmware files are also supported.
-
-Existing controllers need one initial USB installation of the matching base firmware and bootloader. After that, a controller connected to Wi-Fi can check for updates from its own screen. URDF updates refresh the model used by the workbench and Python kinematics. The standalone C kinematics function uses the reference model compiled into its library.
-
-Install SDK updates on the computer running the service. The service updates its Python package and restarts, then the browser reloads. Windows x64 and Linux x64 are supported. [Release notes](CHANGELOG.md)
-
+Use `Client.check_update()` to check controller, model and SDK releases. Keep both arms stationary during firmware installation. [Release notes](CHANGELOG.md)
 
 ## Python API
 
 Use `Device.discover()` to list devices. Select a serial port with `Device.open(port="COM13")` or connect an arm already on Wi-Fi with `Device.open(address="192.168.1.50")`. On an open handle, `read_joints(side)` reads the latest pose and `read_state(side)` also returns the frame sequence, validity mask and timestamps. Existing applications can continue to use `Client`. [Python user guide (Chinese)](docs/sdk-usage.zh-CN.md)
 
-At limited Wi-Fi rates the workbench plots the live preview. Recording clients can still retrieve ordered samples over a shared, persistent HTTP recovery connection. `device.status()["wifi_udp_stalls_1h"]` counts receive gaps of at least 100 ms during the last hour of the current wireless connection. Each `WIFI_UDP_STALL` log entry includes packet sequence numbers and the intervals measured by the device and host in its `udp` field. Compare the intervals within each clock domain.
+Recording clients can retrieve ordered samples over a shared, persistent HTTP recovery connection. `device.status()["wifi_udp_stalls_1h"]` counts receive gaps of at least 100 ms during the last hour of the current wireless connection. Each `WIFI_UDP_STALL` log entry includes packet sequence numbers and the intervals measured by the device and host in its `udp` field. Compare the intervals within each clock domain.
+
+### Scaled output
+
+Use `device.read_scaled_joints("right")` to feed J1–J7 in degrees to a custom IK adapter. Keep `read_joints()` for measured angles and `read_samples()` for recording. With compatible firmware and collector, `device.motion_profile(timeout=2.5)` returns the settings from the controller or `None` if unavailable. Web and on-device changes affect subsequent joint increments.
+
+Each reader starts at the measured pose. Moving from 60° to 70° at 0.30× yields 63°. Selecting 1× keeps that output, then moving to 75° yields 68°. This scales joint motion. Tool displacement depends on the kinematics. Stop following on invalid or stale feedback. Reopen the handle after a device session change.
+
+To set the current measured pose as the new output, pause following, release the clutch and call `device.align_to_real("right")`. It returns the measured angles immediately. Check the target before resuming. Use `read_scaled_arms()` and `align_arms_to_real()` for both arms in one snapshot. Both must have fresh seven-axis feedback. Alignment affects only this handle and keeps the gain and device zero unchanged. The web preview has its own alignment. The controller reports clutch state in `profile.clutch_held`.
+
+C++ provides the same five methods on `omnilink::Client`, with `omnilink::Side::right` or `left` for a single arm. The C equivalents are `omnilink_read_scaled_joints`, `omnilink_align_to_real`, `omnilink_read_scaled_arms`, `omnilink_align_arms_to_real` and `omnilink_get_motion_profile`. Update and restart the collector before using these methods.
 
 ## C API
 
@@ -145,20 +149,12 @@ python -m pip install ./python ./examples/lerobot
 
 ## Development
 
-Building from source requires Node.js 20.19+ or 22.12+ and a C compiler on Windows and Linux. To build a wheel with the web workbench included, run the following command. Wheel users need Python and a browser.
+Building a wheel on Windows or Linux requires Python and a C compiler.
 
 ```sh
 python -m pip wheel --no-deps ./python --wheel-dir python/dist
 ```
 
-To build the workbench and run it from an editable SDK checkout, use:
-
-```sh
-python -m pip install -e "./python[service,dev]"
-npm --prefix python/web ci
-npm --prefix python/web run build
-omnilink-service --demo
-```
 
 ```sh
 python -m pip install -e "./python[dev]"

@@ -23,6 +23,7 @@ namespace websocket = beast::websocket;
 using tcp = net::ip::tcp;
 using Json = nlohmann::json;
 using namespace std::chrono_literals;
+using Socket = websocket::stream<beast::tcp_stream>;
 
 std::string zero_path(Side side) {
     return side == Side::left ? "/api/zero/left" : "/api/zero/right";
@@ -126,23 +127,60 @@ public:
         return result;
     }
 
-    Json read_feedback() {
-        if (!socket_) {
-            auto connection = std::make_unique<websocket::stream<beast::tcp_stream>>(io_);
+    Json read_feedback() { return exchange(socket_, "/ws/feedback"); }
+
+    Json motion(unsigned mask, bool align = false) {
+        // A request obtains a fresh snapshot even after a long pause between calls.
+        const Json query = {{"mask", mask}, {"align", int(align)}, {"engaged", engaged_}};
+        auto result = exchange(motion_socket_, "/ws/motion", query);
+        if (result.contains("error")) {
+            throw std::runtime_error(result.at("error").get<std::string>());
+        }
+        engaged_ |= mask;
+        return result;
+    }
+
+    JointAngles joints(Side side, bool align) {
+        if (side != Side::left && side != Side::right) {
+            throw std::invalid_argument("Expected left or right");
+        }
+        const bool right = side == Side::right;
+        return motion(right ? 1 : 2, align).at("arms").at(right ? "right" : "left").get<JointAngles>();
+    }
+
+    ArmAngles arms(bool align) {
+        auto values = motion(3, align).at("arms");
+        return {values.at("right").get<JointAngles>(), values.at("left").get<JointAngles>()};
+    }
+
+private:
+    Json exchange(std::unique_ptr<Socket>& socket, const char* path, const Json& query = nullptr) {
+        if (!socket) {
+            auto connection = std::make_unique<Socket>(io_);
             tcp::resolver resolver(io_);
             beast::get_lowest_layer(*connection).connect(resolver.resolve(host_, port_));
             auto options = websocket::stream_base::timeout::suggested(beast::role_type::client);
             options.idle_timeout = 2s;
             options.keep_alive_pings = false;
             connection->set_option(options);
-            connection->handshake(authority(), "/ws/feedback");
-            socket_ = std::move(connection);
+            connection->handshake(authority(), path);
+            socket = std::move(connection);
         }
         beast::flat_buffer buffer;
         beast::error_code failure;
+        const auto start = std::chrono::steady_clock::now();
+        if (!query.is_null()) {
+            const auto command = query.dump();
+            socket->text(true);
+            socket->write(net::buffer(command), failure);
+            if (failure) {
+                socket.reset();
+                throw boost::system::system_error(failure);
+            }
+        }
         bool completed = false;
         io_.restart();
-        socket_->async_read(buffer, [&](beast::error_code error, std::size_t) {
+        socket->async_read(buffer, [&](beast::error_code error, std::size_t) {
             failure = error;
             completed = true;
         });
@@ -150,18 +188,22 @@ public:
             io_.run_one();
         }
         if (failure) {
-            socket_.reset();
+            socket.reset();
             throw boost::system::system_error(failure);
+        }
+        if (!query.is_null() && std::chrono::steady_clock::now() - start > 200ms) {
+            socket.reset();
+            throw std::runtime_error("Motion reply timed out");
         }
         return Json::parse(beast::buffers_to_string(buffer.data()));
     }
 
-private:
     std::string host_;
     std::string port_;
     std::string token_;
     net::io_context io_;
-    std::unique_ptr<websocket::stream<beast::tcp_stream>> socket_;
+    std::unique_ptr<Socket> socket_, motion_socket_;
+    unsigned engaged_ = 0;
 };
 
 Client::Client(std::string host, std::string port, std::string token)
@@ -169,6 +211,11 @@ Client::Client(std::string host, std::string port, std::string token)
 Client::~Client() = default;
 
 Json Client::read_feedback() { return joint_snapshot(impl_->read_feedback()); }
+Json Client::motion_profile() { return impl_->motion(0).at("profile"); }
+JointAngles Client::read_scaled_joints(Side side) { return impl_->joints(side, false); }
+ArmAngles Client::read_scaled_arms() { return impl_->arms(false); }
+JointAngles Client::align_to_real(Side side) { return impl_->joints(side, true); }
+ArmAngles Client::align_arms_to_real() { return impl_->arms(true); }
 Json Client::status() const { return joint_snapshot(impl_->request("/api/status")); }
 std::optional<std::string> Client::serial_number() const {
     auto value = impl_->request("/api/device/info").at("serial_number");

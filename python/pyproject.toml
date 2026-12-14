@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "omnilink-sdk"
-version = "1.0.7"
-description = "OMNILINK LITE 双臂主臂上位机 SDK (USB, Windows/Linux/macOS)"
+version = "1.0.9"
+description = "OMNILINK LITE 双臂主臂 SDK (USB, Windows/Linux/macOS)"
 authors = [{ name = "全为具身科技有限公司 (OmniX Robotics)" }]
 license = { text = "BSD-3-Clause" }
 requires-python = ">=3.10"
@@ -31,4 +31,4 @@ omnilink-models = "omnilink.models:main"
 include = ["omnilink*"]
 
 [tool.setuptools.package-data]
-omnilink = ["model.LICENSE"]
+omnilink = ["model.LICENSE", "omnilink_lite.urdf"]

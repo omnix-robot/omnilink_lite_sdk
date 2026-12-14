@@ -1,9 +1,10 @@
-"""Workbench adapter for a local collector. Persistent streams are released on disconnect."""
+"""Service adapter for a local collector. Persistent streams are released on disconnect."""
 import asyncio
 import http.client
 from contextlib import suppress
 from urllib.parse import urlsplit
 
+from fastapi import WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
@@ -23,7 +24,7 @@ async def _until_closed(*operations):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-class SharedWorkbench:
+class SharedCollector:
     def __init__(self, serial, log_path):
         self.serial = serial
         self.log_path = log_path
@@ -73,15 +74,19 @@ class SharedWorkbench:
                     async for message in stream:
                         await socket.send_text(message)
 
-                async def wait_disconnect():
-                    while (await socket.receive())["type"] != "websocket.disconnect":
-                        pass
+                async def receive_frames():
+                    while True:
+                        message = await socket.receive()
+                        if message["type"] == "websocket.disconnect":
+                            return
+                        if path == "/ws/motion" and message.get("text") is not None:
+                            await stream.send(message["text"])
 
-                await _until_closed(send_frames(), wait_disconnect())
-        except (OSError, WebSocketException):
+                await _until_closed(send_frames(), receive_frames())
+        except (OSError, WebSocketException, WebSocketDisconnect):
             pass
         finally:
-            with suppress(RuntimeError, OSError):
+            with suppress(RuntimeError, OSError, WebSocketDisconnect):
                 await socket.close()
 
     async def http(self, request, call_next):
@@ -98,7 +103,7 @@ class SharedWorkbench:
             except ValueError:
                 allowed = False
             if not allowed:
-                return JSONResponse({"detail": "请从当前工作台页面发起操作。"}, 403)
+                return JSONResponse({"detail": "请求来源与本机服务不匹配。"}, 403)
         content = bytearray()
         async for chunk in request.stream():
             if len(content) + len(chunk) > 4 * 1024 * 1024:

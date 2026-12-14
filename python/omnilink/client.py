@@ -15,7 +15,8 @@ from websockets.sync.client import connect as connect_websocket
 from .device import ArmReading
 from ._local_service import DEFAULT_URL, ensure_service, feedback_port
 from ._native import Feedback, NativeFeedback, library
-from .protocol import ALL_AXES_MASK, AXES, SIDES, AngleFrame
+from .motion import ANGLE_TIMEOUT, PROFILE_TIMEOUT, ScaledReader
+from .protocol import ALL_AXES_MASK, AXES, SIDES, AngleFrame, MotionProfile
 from .samples import validate_cursor
 
 class ServiceError(ConnectionError):
@@ -90,6 +91,8 @@ class Client:
         self._stop = threading.Event()
         self._condition = threading.Condition()
         self._snapshot: dict | None = None
+        self._snapshot_time_ns = 0
+        self._scaled = ScaledReader()
         self._readings: dict[str, ArmReading | None] = {}
         self._references = {side: object() for side in SIDES}
         self.error: Exception | str | None = None
@@ -97,13 +100,19 @@ class Client:
         self._native_lock = threading.Lock()
         self._worker = None
         if self._native is None:
+            self._start_feedback()
+
+    def _start_feedback(self):
+        # Native clients only need this subscription for motion metadata.
+        # Leave their fixed-size OLF1 connection and its lifetime unchanged.
+        if self._worker is None and not self._stop.is_set():
             self._worker = threading.Thread(target=self._receive, name="omnilink-client", daemon=True)
             self._worker.start()
 
     @classmethod
     def local(cls, url: str | None = None, *, serial: str | None = None, demo: bool = False,
               startup_timeout: float = 8.0) -> Client:
-        """Find the connected local workbench or start a service. An explicit URL pins the endpoint."""
+        """Find a connected local device service or start a service. An explicit URL pins the endpoint."""
         if not math.isfinite(startup_timeout) or startup_timeout <= 0:
             raise ValueError("startup_timeout must be positive and finite")
         try:
@@ -125,7 +134,7 @@ class Client:
             self._condition.notify_all()
         if self._worker is not None:
             self._worker.join(timeout=2.0)
-        elif self._native is not None:
+        if self._native is not None:
             with self._native_lock:
                 self._native.close()
 
@@ -209,9 +218,94 @@ class Client:
                     self._references[side] = object()
                 readings[side] = _reading(side, arm, now, transit, self._references[side])
             self._snapshot = snapshot
+            self._snapshot_time_ns = now - transit
             self._readings = readings
             self.error = snapshot["error"]
             self._condition.notify_all()
+
+    def _motion_data(self):
+        """Caller holds _condition. Device.open pins the collector generation."""
+        if self._stop.is_set():
+            raise ServiceError("OmniLink client is closed")
+        snapshot = self._snapshot
+        if snapshot is None:
+            return None, 0.0
+        if snapshot["generation"] != getattr(self, "_generation", snapshot["generation"]):
+            raise ServiceError("设备连接已变更，请重新打开设备。")
+        elapsed = (time.perf_counter_ns() - self._snapshot_time_ns) / 1e9
+        data = snapshot.get("motion")
+        if (snapshot["state"] != "connected" or data is None
+                or elapsed > ANGLE_TIMEOUT or data["age"] + elapsed >= PROFILE_TIMEOUT):
+            return None, elapsed
+        return data, elapsed
+
+    def motion_profile(self, timeout: float = 0) -> MotionProfile | None:
+        """Return fresh controller settings or None if unavailable by the deadline."""
+        if not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("Expected a nonnegative finite timeout")
+        deadline = time.monotonic() + timeout
+        with self._condition:
+            self._start_feedback()
+            while True:
+                data, _ = self._motion_data()
+                if data is not None:
+                    return MotionProfile(int(data["boot"]), data["revision"], data["normal"], data["fine"],
+                                         data["mode"], data.get("clutch_mask", 0))
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                self._condition.wait(remaining)
+
+    def read_scaled_joints(self, side="right", timeout=5) -> list[float]:
+        """读取缩放后的输出，按 J1–J7 排列，单位为度。首次读取以当前真实角度为起点。"""
+        return self.read_scaled_arms((side,), timeout=timeout)[side]
+
+    def read_scaled_arms(self, sides=SIDES, *, timeout=5, max_age=ANGLE_TIMEOUT) -> dict[str, list[float]]:
+        """Read one collector snapshot. Wait only for initial engagement, fail closed on interruptions."""
+        return self._scaled_output(sides, timeout, max_age, align=False)
+
+    def align_to_real(self, side="right", timeout=5, *, max_age=ANGLE_TIMEOUT) -> list[float]:
+        """立即将本句柄该侧缩放输出对齐实测角，返回本次对齐的 J1–J7 角度（度）。请先暂停跟随。"""
+        return self.align_arms_to_real((side,), timeout=timeout, max_age=max_age)[side]
+
+    def align_arms_to_real(self, sides=SIDES, *, timeout=5, max_age=ANGLE_TIMEOUT) -> dict[str, list[float]]:
+        """Align the requested arms together from a single fresh snapshot, or change neither."""
+        return self._scaled_output(sides, timeout, max_age, align=True)
+
+    def _scaled_output(self, sides, timeout, max_age, *, align):
+        sides = tuple(sides)
+        if not sides or any(side not in SIDES for side in sides) or len(set(sides)) != len(sides):
+            raise ValueError("Expected left or right")
+        if not math.isfinite(timeout) or timeout < 0 or not math.isfinite(max_age) or max_age <= 0:
+            raise ValueError("Invalid timeout or max_age")
+        deadline = time.monotonic() + timeout
+        with self._condition:
+            self._start_feedback()
+            while True:
+                data, elapsed = self._motion_data()
+                if data is not None and all(
+                    s in data["arms"] and data["arms"][s]["age"] + elapsed <= min(max_age, ANGLE_TIMEOUT)
+                    for s in sides
+                ):
+                    break
+                remaining = deadline - time.monotonic()
+                if any(s in self._scaled.anchors for s in sides) or remaining <= 0:
+                    if not align:
+                        self._scaled.interrupt(sides)
+                    raise TimeoutError("没有新鲜的倍率或完整七轴反馈，请检查设备、固件和采集服务。")
+                self._condition.wait(remaining)
+
+            try:
+                return self._scaled.output(data, sides, self._references, align=align)
+            except ConnectionError as exc:
+                raise ServiceError(str(exc)) from exc
+
+    def reset_scaled_joints(self, side="right"):
+        """Forget this reader's anchor while disengaged. Next read starts at measured angles."""
+        if side not in SIDES:
+            raise ValueError("Expected left or right")
+        with self._condition:
+            self._scaled.forget(side)
 
     def get(self, side: str) -> ArmReading | None:
         if self._native is not None:

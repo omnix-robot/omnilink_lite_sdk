@@ -211,6 +211,51 @@ def test_ik_engage_step_and_reengage_on_rezero(tmp_path, fake, monkeypatch):
     t.disconnect()
 
 
+def test_scaled_ik_preserves_branch_and_does_not_iterate_on_gain_change(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from lerobot_teleoperator_omnilink import mapping as m
+
+    ik = _FakeIK()
+    monkeypatch.setattr(m, "_load_poinsot", lambda path: ik)
+    path = tmp_path / "ik.json"
+    path.write_text(json.dumps({"mode": "ik", "unit": "deg", "arms": {"right": {
+        "keys": ["a", "b"], "poinsot": "pair.json", "leader_signs": [-1, 1, 1, 1, 1, 1, 1],
+        "leader_offsets_deg": [5, 0, 0, 0, 0, 0, 0]}}}))
+    dev = Mock(is_open=True)
+    dev.read_scaled_arms.return_value = {"right": [60] + [0] * 6}
+    monkeypatch.setattr(omnilink, "Client", lambda url: dev)
+    t = OmniLinkTeleop(OmniLinkTeleopConfig(id="scaled", arms="right", calibration_dir=tmp_path,
+                                            mapping=str(path), device_scale=True))
+    t.connect(calibrate=False)
+    try:
+        for value in (60, 63, 63, 68):
+            dev.read_scaled_arms.return_value = {"right": [value] + [0] * 6}
+            assert t.get_action()["a"] == pytest.approx(-value + 5)
+        assert [call[0] for call in ik.calls] == ["engage", "step", "step"]
+        dev.read_scaled_arms.side_effect = TimeoutError()
+        with pytest.raises(TimeoutError):
+            t.get_action()
+        dev.read_scaled_arms.side_effect = None
+        t.reengage()
+        dev.reset_scaled_joints.assert_called_once_with("right")
+        t.get_action()
+        assert ik.calls[-1][0] == "engage"
+        dev.align_arms_to_real.return_value = {"right": [75] + [0] * 6}
+        assert t.align_to_real()["right"][0] == 75
+        dev.align_arms_to_real.assert_called_once_with(t.sides, timeout=0, max_age=t.config.stale_timeout_s)
+        dev.read_scaled_arms.return_value = dev.align_arms_to_real.return_value
+        assert t.get_action()["a"] == pytest.approx(-70)
+        assert ik.calls[-1][0] == "engage"
+        dev.reset_scaled_joints.assert_called_once_with("right")
+    finally:
+        t.disconnect()
+
+
+def test_scaled_raw_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="raw"):
+        OmniLinkTeleop(OmniLinkTeleopConfig(id="raw", calibration_dir=tmp_path, device_scale=True))
+
+
 def test_normalize_and_fixed_keys(tmp_path, fake):
     mapping = {"mode": "joint", "arms": {"right": {
         "keys": ["joint1.pos", "joint2.pos"],

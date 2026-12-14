@@ -21,6 +21,7 @@ typedef int socket_t;
 
 #include <omnilink/sdk.h>
 #include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,10 +30,12 @@ enum { WIFI_QUERY = 2, WIFI_CONFIGURE = 3, WIFI_TIMEOUT_MS = 6000 };
 enum { SERIAL_NUMBER_QUERY = 4, CONTROL_HEADER_SIZE = 8 };
 enum { CONNECT_USB = 5, CONNECT_WIFI = 6, DISCONNECT_DEVICE = 7, ZERO_COMMAND = 8 };
 enum { READ_SAMPLES = 9, SAMPLE_HEADER_SIZE = 40, SAMPLE_SIZE = 52, SAMPLE_TIMEOUT_MS = 10000 };
+enum { MOTION_QUERY = 10, MOTION_TIMEOUT_MS = 200 };
 
 struct omnilink_client {
     socket_t socket;
     uint16_t port;
+    uint8_t engaged;
 };
 
 uint64_t OMNILINK_CALL omnilink_monotonic_ns(void)
@@ -280,6 +283,7 @@ int32_t OMNILINK_CALL omnilink_open(uint16_t port, omnilink_client **out)
     }
 #endif
     client->port = port;
+    client->engaged = 0;
     client->socket = BAD_SOCKET;
     *out = client;
     return OMNILINK_OK;
@@ -505,7 +509,8 @@ static int32_t exchange_control(omnilink_client *client, uint8_t *request, int r
                                 uint8_t *payload, int payload_size)
 {
     uint8_t header[CONTROL_HEADER_SIZE];
-    const uint64_t deadline = omnilink_monotonic_ns() + UINT64_C(11000000000);
+    const uint64_t timeout_ms = request[4] == MOTION_QUERY ? MOTION_TIMEOUT_MS : 11000;
+    const uint64_t deadline = omnilink_monotonic_ns() + timeout_ms * UINT64_C(1000000);
     if ((client->socket == BAD_SOCKET && !connect_socket(client, deadline))
         || !transfer(client->socket, request, request_size, 1, deadline)
         || !transfer(client->socket, header, sizeof(header), 0, deadline)) {
@@ -531,6 +536,87 @@ static int32_t exchange_control(omnilink_client *client, uint8_t *request, int r
         return omnilink_monotonic_ns() >= deadline ? OMNILINK_TIMEOUT : OMNILINK_UNAVAILABLE;
     }
     return OMNILINK_OK;
+}
+
+/* Keep the engaged mask across transport loss. A fresh server connection
+ * cannot replace an existing output with measured angles without alignment. */
+static int32_t motion(omnilink_client *client, uint8_t mask, uint8_t align,
+                      omnilink_motion_profile *profile, double angles[][OMNILINK_AXES])
+{
+    if (!client || (mask ? !angles : !profile))
+        return OMNILINK_INVALID_ARGUMENT;
+    uint8_t request[] = {'O', 'L', 'Q', '1', MOTION_QUERY, 0, 0, 0, 0, mask, align, client->engaged};
+    uint8_t reply[16 + 2 * OMNILINK_AXES * 8];
+    int32_t status = exchange_control(client, request, sizeof(request), reply, sizeof(reply));
+    if (status != OMNILINK_OK)
+        return status;
+    omnilink_motion_profile result = {0};
+    result.boot = load64(reply);
+    result.revision = load32(reply + 8);
+    result.normal = reply[12];
+    result.fine = reply[13];
+    result.mode = reply[14];
+    result.clutch_mask = reply[15];
+    if (!result.boot || !result.revision || result.mode > 1 || result.clutch_mask > 3 ||
+        result.fine < 10 || result.fine > result.normal || result.normal > 100)
+        goto invalid;
+    result.clutch_held = result.clutch_mask != 0;
+    result.scale = (result.mode ? result.fine : result.normal) / 100.0;
+    if (!mask) {
+        *profile = result;
+        return OMNILINK_OK;
+    }
+    double values[2][OMNILINK_AXES];
+    for (unsigned arm = 0; arm < 2; ++arm) {
+        for (unsigned i = 0; i < OMNILINK_AXES; ++i) {
+            uint64_t bits = load64(reply + 16 + 8 * (arm * OMNILINK_AXES + i));
+            memcpy(&values[arm][i], &bits, sizeof(bits));
+            if (!isfinite(values[arm][i]))
+                goto invalid;
+        }
+    }
+    memcpy(angles, values, sizeof(values));
+    client->engaged |= mask;
+    return OMNILINK_OK;
+invalid:
+    drop_socket(client);
+    return OMNILINK_PROTOCOL_ERROR;
+}
+
+static int32_t single_motion(omnilink_client *client, uint32_t side, uint8_t align, double *angles)
+{
+    if (side > OMNILINK_LEFT || !angles)
+        return OMNILINK_INVALID_ARGUMENT;
+    double values[2][OMNILINK_AXES];
+    int32_t status = motion(client, (uint8_t)(1u << side), align, NULL, values);
+    if (status == OMNILINK_OK)
+        memcpy(angles, values[side], sizeof(values[side]));
+    return status;
+}
+
+int32_t OMNILINK_CALL omnilink_get_motion_profile(omnilink_client *client, omnilink_motion_profile *profile)
+{
+    return motion(client, 0, 0, profile, NULL);
+}
+
+int32_t OMNILINK_CALL omnilink_read_scaled_joints(omnilink_client *client, uint32_t side, double angles[OMNILINK_AXES])
+{
+    return single_motion(client, side, 0, angles);
+}
+
+int32_t OMNILINK_CALL omnilink_read_scaled_arms(omnilink_client *client, double angles[2][OMNILINK_AXES])
+{
+    return motion(client, 3, 0, NULL, angles);
+}
+
+int32_t OMNILINK_CALL omnilink_align_to_real(omnilink_client *client, uint32_t side, double angles[OMNILINK_AXES])
+{
+    return single_motion(client, side, 1, angles);
+}
+
+int32_t OMNILINK_CALL omnilink_align_arms_to_real(omnilink_client *client, double angles[2][OMNILINK_AXES])
+{
+    return motion(client, 3, 1, NULL, angles);
 }
 
 static int32_t connect_device(omnilink_client *client, uint8_t operation, const char *target)

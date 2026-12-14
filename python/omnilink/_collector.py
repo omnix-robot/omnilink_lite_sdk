@@ -1,4 +1,4 @@
-"""Start a single detached hardware owner shared by the local SDK and workbenches."""
+"""Start a single detached hardware owner shared by local SDK clients and services."""
 import json
 import os
 import subprocess

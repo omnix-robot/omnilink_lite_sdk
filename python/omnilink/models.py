@@ -1,4 +1,4 @@
-"""Locate the installed OmniLink Lite URDF, shared by the SDK and workbench."""
+"""Locate the installed OmniLink Lite URDF, used by the SDK."""
 
 import json
 import os
@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 MODEL_FILE = "omnilink_lite.urdf"
+BUNDLED_URDF = Path(__file__).resolve().with_name(MODEL_FILE)
 CHANNELS = ("stable", "beta")
 VERSION = re.compile(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}")
 

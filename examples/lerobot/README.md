@@ -38,6 +38,12 @@ Action keys in the config must match the follower's `action_features`. `poinsot`
 
 See the [six-axis follower example](followers/six_axis/README.md) for action keys, joint mapping and calibration steps.
 
+### Scaled output
+
+With a compatible controller and collector, add `--teleop.device_scale=true` to a `joint` or `ik` mapping. The default is off. Raw mode keeps measured angles. The SDK scales subsequent joint increments using the setting from the web or device screen. The plugin applies the configured signs, offsets and unit conversion before Poinsot and reuses the previous target for an unchanged input. Gain changes preserve the current IK branch.
+
+Check alignment and limits before engaging. Stop following on feedback loss or a zero change. Recheck alignment before calling `reengage()`. Reconnect after a controller restart.
+
 ### Recording and calibration
 
 - When recording with `lerobot-record`, reuse the same `--teleop.*` and `--robot.*` arguments and provide the dataset arguments LeRobot requires.

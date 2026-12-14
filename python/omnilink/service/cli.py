@@ -22,13 +22,10 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=8790, help="HTTP port")
     parser.add_argument("--feedback-port", type=int, help="TCP port for binary feedback on 127.0.0.1")
     parser.add_argument("--serial", help="Device serial port, e.g. COM11")
-    parser.add_argument("--web", type=Path, help="Override the bundled web workbench with a built directory")
     parser.add_argument("--demo", action="store_true", default=None)
     parser.add_argument("--collector", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--log", type=Path, help="SQLite error log path")
     args = parser.parse_args(argv)
-    if args.web is not None and not (args.web / "index.html").is_file():
-        parser.error("--web requires a built directory containing index.html")
     feedback_port = args.feedback_port
     if feedback_port is None:
         feedback_port = 8791 if args.port == 8790 else 0
@@ -48,7 +45,7 @@ def main(argv=None):
         except OSError as exc:
             parser.exit(1, f"Cannot listen on {args.host}:{args.port}: {exc}\n")
         demo = args.demo or os.getenv("OMNILINK_DEMO") == "1"
-        app = create_app(frontend=args.web, demo=demo, serial_port=args.serial, log_path=args.log,
+        app = create_app(demo=demo, serial_port=args.serial, log_path=args.log,
                          feedback_port=feedback_port, collector=args.collector,
                          shared=not demo and not args.collector)
         port = listener.getsockname()[1]
@@ -59,16 +56,13 @@ def main(argv=None):
             restart_args.extend(["--serial", args.serial])
         if args.log:
             restart_args.extend(["--log", str(args.log.resolve())])
-        original_args = restart_args.copy()
-        if args.web:
-            original_args.extend(["--web", str(args.web.resolve())])
         probe_host = listener.getsockname()[0]
         if family == socket.AF_INET6:
             probe_host = "[::1]" if probe_host == "::" else f"[{probe_host}]"
         elif probe_host == "0.0.0.0":
             probe_host = "127.0.0.1"
         if not args.collector:
-            app.state.restart_args = dict(args=restart_args, original_args=original_args,
+            app.state.restart_args = dict(args=restart_args, original_args=restart_args.copy(),
                                          health_url=f"http://{probe_host}:{port}/api/status")
         config = uvicorn.Config(app, host=args.host, port=port, proxy_headers=False, workers=1,
                                 timeout_graceful_shutdown=10)

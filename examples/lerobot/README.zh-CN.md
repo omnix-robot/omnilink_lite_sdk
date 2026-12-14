@@ -38,6 +38,12 @@ lerobot-teleoperate --teleop.type=omnilink --teleop.id=lite --teleop.service_url
 
 六轴从臂的动作键、关节映射和标定步骤见[六轴从臂示例](followers/six_axis/README.zh-CN.md)。
 
+### 缩放后的输出
+
+为 `joint` 或 `ik` 映射加上 `--teleop.device_scale=true`，用支持倍率的固件、SDK 和采集服务。默认关闭，`raw` 模式仅输出实测角度。网页或胸屏切换倍率时，SDK 只缩放后续关节增量。Poinsot 沿用原来的方向、偏置和弧度换算，输入相同时插件复用上次目标。正常切档无需重新接合。
+
+首次接合前先确认主从姿态、轴序和限位。遇到无效反馈或重新设零时暂停跟随，恢复后核对姿态、释放离合，再调用 `teleop.align_to_real()` 立即对齐所选主臂并返回角度。原有 `reengage()` 会在下次读取时建立起点。设备重启后重新连接。详见[缩放后的输出](../../docs/sdk-usage.zh-CN.md#缩放后的输出)。
+
 ### 录制和标定
 
 - 使用 `lerobot-record` 录制时，沿用相同的 `--teleop.*` 和 `--robot.*` 参数，并按 LeRobot 要求提供数据集参数。

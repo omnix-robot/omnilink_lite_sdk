@@ -1,4 +1,4 @@
-"""Check and install the SDK and its bundled workbench from the release catalog."""
+"""Check and install the SDK from the release catalog."""
 
 import asyncio
 import csv
@@ -81,10 +81,10 @@ def validate_wheel(path, expected):
         entries = wheel.namelist()
         meta, = [name for name in entries if name.count("/") == 1 and name.endswith(".dist-info/METADATA")]
         wheel_meta = meta.removesuffix("METADATA") + "WHEEL"
-        if (len(entries) != len(set(entries)) or "omnilink/service/workbench/index.html" not in entries
+        if (len(entries) != len(set(entries)) or "omnilink/omnilink_lite.urdf" not in entries
                 or any(name.startswith(("/", "\\")) or "\\" in name or ":" in name or ".." in name.split("/") for name in entries)
                 or wheel.testzip() is not None):
-            raise ValueError("SDK wheel 损坏或缺少工作台。")
+            raise ValueError("SDK wheel 损坏或缺少运动学模型。")
         with wheel.open(f"omnilink/{library}") as binary:
             if binary.read(len(magic)) != magic:
                 raise ValueError("SDK wheel 的本机运行库与平台不符。")
@@ -188,18 +188,18 @@ def register_self_update(app, manager, local_control, require_same_origin, state
     @app.post("/api/updates/sdk", status_code=202, dependencies=[Depends(require_same_origin)])
     async def install_sdk(body: InstallRequest, request: Request):
         if not local_control(request):
-            raise HTTPException(403, "请在运行 SDK 的电脑上打开本机工作台更新。")
+            raise HTTPException(403, "请从 SDK 所在电脑发起更新。")
         return await start_install(request, body=body)
 
     @app.post("/api/updates/sdk/local", status_code=202, dependencies=[Depends(require_same_origin)])
     async def install_local_sdk(request: Request, filename: str):
         if not host_can_upload(request):
-            raise HTTPException(403, "请在运行 SDK 的电脑上打开本工作台以安装。")
+            raise HTTPException(403, "请从 SDK 所在电脑发起安装。")
         return await start_install(request, filename=filename)
 
     async def start_install(request, *, body=None, filename=None):
         if not hasattr(app.state, "restart_args"):
-            raise HTTPException(409, "请通过 omnilink-service 启动工作台以安装更新。")
+            raise HTTPException(409, "请通过 omnilink-service 启动服务以安装更新。")
         if lock.locked() or manager.upgrading or getattr(manager, "sdk_restarting", False):
             raise HTTPException(409, "升级任务正在运行。")
         async with lock:

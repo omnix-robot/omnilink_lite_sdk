@@ -64,6 +64,14 @@ This synthetic right-arm packet contains all 66 wire bytes, including the final 
 
 After COBS decoding, expect header `5A A5 03 40` and CRC `0x692D` (least significant byte first). The USB sequence is 42 and the sample timestamp is 100000 µs. Bit 4 of the wire valid mask `0x6F` is clear, marking J3 invalid. In J1–J7 order the expected result is **[1.00°, −2.00°, invalid, −4.00°, 5.00°, −6.00°, 7.00°]**.
 
+## Motion scaling
+
+Controllers advertise scaling in bit 5 of ID byte 42 and clutch support in bit 6. On changes and about once a second, the controller sends a 64-byte `MS 02 40` status frame. Earlier scaling firmware sends `MS 01 40`. Bytes 10–12 hold the normal percentage, fine percentage and active mode (0 normal, 1 fine). The percentages satisfy 10 ≤ fine ≤ normal ≤ 100. Offset 16 holds the nonzero uint32 revision. The uint64 boot ID at offset 20 matches offset 44 of the ID frame.
+
+MS v2 byte 13 reports the chest display and web clutch in bits 0 and 1. Offset 28 holds the web clutch revision (uint32). ANGLE byte 58 retains storage flags in bits 0–2. Bit 7 marks a held sample. Bits 3–6 count releases of the last active clutch source modulo 16. Keep the scaled total and update the measurement baseline if either sample is held or the release count changed. This also handles skipped samples during a hold.
+
+ANGLE frames retain measured values. The Python SDK weights subsequent joint increments for [scaled output](../README.md#scaled-output).
+
 ## Magnetic diagnostics
 
 The `MG` v1 frame has the arm side at offset 4 (right 0, left 1), followed by the valid, magnetic field high (MGH), and magnetic field low (MGL) masks at offsets 5–7. Offsets 8 and 12 contain the four-byte sample counter and timestamp. The SDK reports alarms on valid axes.

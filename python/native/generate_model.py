@@ -1,4 +1,4 @@
-"""Generate the native kinematics chain from the workbench URDF."""
+"""Generate the native kinematics chain from the bundled URDF."""
 
 import sys
 from math import cos, hypot, sin

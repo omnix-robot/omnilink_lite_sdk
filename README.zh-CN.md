@@ -8,7 +8,7 @@
   <a href="#快速上手">快速上手</a> ·
   <a href="#python-api">Python API</a> ·
   <a href="#c-api">C API</a> ·
-  <a href="#网页工作台">网页工作台</a> ·
+  <a href="#设备服务">设备服务</a> ·
   <a href="#lerobot-用例">LeRobot 用例</a> ·
   <a href="#错误码">错误码</a>
 </p>
@@ -16,14 +16,13 @@
 OmniLink Lite 提供公开的 USB 串口协议。官方 SDK 是协议的参考实现，随附可运行的使用示例。
 
 - **自行接入设备**：用自己的程序打开串口，按协议解析双臂角度和磁场诊断、查询或设置零位。文档提供完整样例帧和预期角度，可离线校验解析器。[USB 串口协议](docs/protocol.zh-CN.md) · [独立 USB 读取示例](examples/portable_usb/omnilink_usb.py)
-- **使用官方 SDK**：调用封装好的接口读取角度、采集轨迹或与网页工作台共享设备连接。[Python 使用手册](docs/sdk-usage.zh-CN.md) · [首次读数示例](examples/read_joints.py)
+- **使用官方 SDK** 读取角度、采集轨迹或在多个脚本之间共享设备。[Python 使用手册](docs/sdk-usage.zh-CN.md) · [首次读数示例](examples/read_joints.py)
 
 | SDK | 入口 | 环境要求 | 系统 |
 | --- | --- | --- | --- |
-| [**Python**](python/) | `Device.open()` 本机采集，`Client(url)` 连接工作台 | Windows x64 离线包使用 Python 3.12 | Windows USB 已实测；macOS 可用远程客户端 |
+| [**Python**](python/) | `Device.open()` 本机采集，`Client(url)` 连接设备服务 | Windows x64 离线包使用 Python 3.12 | Windows USB 已实测，macOS 可用远程客户端 |
 | [**C**](python/native/) | `omnilink::c` | C11、CMake 3.16+、Python 3（构建时） | Windows · Linux |
 | [**C++**](cpp/) | `omnilink::sdk` | C++17、CMake 3.16+ | Windows · Linux |
-| [**网页工作台**](python/web/) | `omnilink-service` | Python 3.10+、浏览器 | USB 主机与局域网终端 |
 
 ## 快速上手
 
@@ -36,7 +35,7 @@ with Device.open() as arm:
     print(arm.read_joints("right"))
 ```
 
-输出为右臂 J1–J7 的角度，单位为度。读取左臂时传 `"left"`，无效关节返回 `None`。一个设备句柄可以反复读取两侧。脚本和网页共用同一个本机采集进程，关闭任一方，另一方继续接收反馈。最后一个使用者退出后，采集进程会在短暂空闲期后释放设备。[运行示例](examples/read_joints.py) · [SDK 架构说明](docs/sdk-design.zh-CN.md)
+输出为右臂 J1–J7 的角度，单位为度。读取左臂时传 `"left"`，无效关节返回 `None`。多个 SDK 客户端可以共享本机采集进程，最后一个使用者退出后自动释放设备。[运行示例](examples/read_joints.py) · [SDK 架构说明](docs/sdk-design.zh-CN.md)
 
 ## Python API
 
@@ -45,6 +44,10 @@ with Device.open() as arm:
 | 发现主臂 | `Device.discover()` | 列出可选设备及可用串口、SN 和连接方式 |
 | 打开设备会话 | `Device.open()`、`Device.open(port="COM13")`、`Device.open(address=设备IPv4)` | 自动发现、按串口选择，或连接已入网主臂 |
 | 读取最新角度 | `device.read_joints("right")` | J1–J7 的角度列表，连续读取可能得到同一帧 |
+| 读取[缩放后的输出](docs/sdk-usage.zh-CN.md#缩放后的输出) | `device.read_scaled_joints("right")` | J1–J7 的连续角度，单位为度。首次读取从真实姿态开始，切档只改变后续关节增量 |
+| 对齐主臂姿态 | `device.align_to_real("right")` | 暂停跟随并释放离合后调用，返回对齐时的七轴实测角度，保留倍率和零位 |
+| 双臂读取和对齐 | `device.read_scaled_arms()`、`device.align_arms_to_real()` | 两臂来自同一份快照，按 `right`、`left` 取值。对齐失败时保留两侧起点 |
+| 查询倍率和离合 | `device.motion_profile(timeout=2.5)` | `profile.scale` 是当前倍率，`profile.clutch_held` 表示离合是否保持。无有效状态时返回 `None` |
 | 查看单帧状态 | `device.read_state("right")` | 同一帧的角度、有效掩码、序号、设备采样时间和主机收帧时间 |
 | 枚举串口 | `device.ports()` | 串口名列表 `list[str]` |
 | 连接设备 | `device.connect_device("COM13")` 或 `device.connect_wifi("192.168.1.50")` | 设备状态字典，连接失败抛出 `ServiceError` |
@@ -60,7 +63,7 @@ with Device.open() as arm:
 
 `Client.local(serial="COM13")` 的 `serial` 参数用于启动新服务。程序需要在复用服务时确定设备时，调用 `connect_device(port)`。该调用切换的是服务的设备连接，所有客户端随之读取新设备。
 
-远程 Python 客户端或 macOS 客户端使用 `Client(url)` 订阅服务的 WebSocket。在接入设备的电脑按下文“网页工作台”的局域网方式启动服务，将示例中的 `192.168.1.100` 替换为这台电脑的局域网 IP。
+远程 Python 客户端或 macOS 客户端使用 `Client(url)` 订阅设备服务的 WebSocket。在设备主机上按下文“设备服务”启动服务，将示例中的 IP 替换为主机局域网地址。
 
 ```python
 from omnilink import Client
@@ -92,7 +95,7 @@ with Client.local() as device:
 
 查到设备 IPv4 地址后，可调用 `device.connect_wifi(address)` 切换到无线反馈。开放网络使用空密码。也可以用设备屏幕加入 Wi-Fi，再把屏幕显示的 IPv4 地址传给 SDK。
 
-低速无线档位下，工作台直接用收到的实时样本绘制关节曲线。客户程序需要完整轨迹时，调用 `read_samples()`，SDK 会复用设备的 HTTP 连接补读并返回每页的 `missing`。
+录制完整轨迹时可调用 `read_samples()`。SDK 复用设备的 HTTP 连接补读并返回每页的 `missing`。
 
 设备概况与 `device.status()["wifi_udp_stalls_1h"]` 显示当前 Wi-Fi 连接最近一小时的收包停顿次数。相邻数据报的主机接收间隔达到 100 ms 计一次。`device.errors()` 中的 `WIFI_UDP_STALL` 带有 `udp` 字段，包含包序号、启动标识、设备发送时刻、主机接收时刻及两端间隔。包序连续时，若设备发送间隔也变长，可检查设备调度和发送资源；若仅主机接收间隔变长，可查无线传输和主机收包调度。跳序或乱序时需结合后续样本及轨迹缺口判断。设备和主机各用自己的单调时钟。
 
@@ -269,25 +272,17 @@ C++ 使用 `device.cartesian_pose(omnilink::Side::right)` 读取实时位姿，�
 python -m pip install ./python ./examples/lerobot
 ```
 
-## 网页工作台
+## 设备服务
 
-SDK wheel 内置工作台。启动 `omnilink-service` 后打开本机页面。未连接设备时点击检测到的串口。工作台可查看 URDF 模型、关节曲线、有效轴和反馈频率，通过 USB 或 Wi-Fi 校准零位，并筛选和导出当前日志列表。SDK 主机以 SQLite 分别保留最多 10,000 条主机错误和 10,000 条设备事件，可用 `--log` 指定数据库路径。 [本机工作台](http://127.0.0.1:8790/)
+本机使用 `Device.open()` 即可。独立网页直接连接控制器，不需要安装 SDK。SDK 与网页不能同时占用同一个 USB 串口，需要同时使用时可让 SDK 走 USB，网页走 Wi-Fi。
 
-要从手机或另一台电脑打开工作台，在连接主臂的电脑上运行下列命令。使用离线包时，在解压目录执行。
+远程程序可在受信局域网内通过 `Client(url)` 接入。先在设备主机执行以下命令。
 
 ```sh
 python -m omnilink.service.cli --host 0.0.0.0 --port 8792
 ```
 
-本机打开 `http://127.0.0.1:8792/`。同一局域网的手机打开 `http://电脑的局域网IP:8792/`。这里填写运行工作台的电脑地址；“网络详情”里的设备 IP 用于连接控制器。
-
-在「设备概况」可以复制设备 SN，以及查看 Wi-Fi 状态、设备 IPv4、Wi-Fi MAC 和信号强度。通过 USB 连接后点击「更改 Wi-Fi 网络」，网页会扫描附近网络。点选网络后输入密码，已保存的网络可直接连接。隐藏网络可手动输入名称。需要改用无线反馈时，点击「切换到 Wi-Fi 链接」。
-
-在「设备升级」选择「主控固件」「URDF」或「SDK」，工作台会自动查询正式版。版本一致时，当前版本和「已是最新版本」合并为一行。版本不同时分别显示当前版本和最新版本，有更新时还可查看下载大小和更新日志。
-
-控制器会自动匹配板型。已有设备首次需要用 USB 安装对应板型的基础固件和启动程序。此后，控制器连上 Wi-Fi 即可在设备屏幕上检查更新。更新固件前请停止机械臂运动并保持供电。工作台也支持 USB 或 Wi-Fi 更新，以及导入本地固件文件。
-
-更新 URDF 后，工作台和 Python 运动学使用新模型。独立 C 运动学函数使用编译时的参考模型。SDK 在线更新支持 Windows x64 和 Linux x64，请在运行服务的电脑上打开工作台。安装成功后服务会重启，页面会自动刷新。
+客户端使用 `Client("http://主机IP:8792")` 连接。此端口提供 SDK 接口，网页单独部署。
 
 二开程序可以检查指定组件并在用户确认后安装。下面以 URDF 为例。
 
@@ -307,19 +302,10 @@ with Client.local() as device:
 
 ## 开发
 
-从源码构建需安装 Node.js 20.19+ 或 22.12+，Windows 和 Linux 还需要 C 编译器。下列命令将工作台和 SDK 一起构建为当前平台的 wheel。
+从源码构建需要 Python，Windows 和 Linux 还需要 C 编译器。运行以下命令构建当前平台的 wheel。
 
 ```sh
 python -m pip wheel --no-deps ./python --wheel-dir python/dist
-```
-
-开发工作台时，安装前端依赖并从 SDK 源码启动服务。
-
-```sh
-python -m pip install -e "./python[service,dev]"
-npm --prefix python/web ci
-npm --prefix python/web run build
-omnilink-service --demo
 ```
 
 ```sh

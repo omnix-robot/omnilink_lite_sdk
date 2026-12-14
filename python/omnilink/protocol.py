@@ -7,6 +7,7 @@
   - ANGLE v3 (右臂) / v4 (左臂): 同步头 5A A5
   - ZC 零位命令 (主机 → 设备), ZS 零位状态 (设备 → 主机)
   - MG v1 磁场诊断
+  - MS v1/v2 遥操作倍率及双臂离合状态
 其他帧由接收端跳过。
 """
 from __future__ import annotations
@@ -92,6 +93,39 @@ def _crc_ok(frame: bytes) -> bool:
 
 
 @dataclass(frozen=True)
+class MotionProfile:
+    """Controller settings. Percentages are integers, mode 0 is normal and 1 is fine."""
+
+    boot: int
+    revision: int
+    normal: int
+    fine: int
+    mode: int
+    clutch_mask: int = 0  # bit 0 chest display, bit 1 web switch
+
+    @property
+    def clutch_held(self) -> bool:
+        return bool(self.clutch_mask)
+
+    @property
+    def scale(self) -> float:
+        return (self.fine if self.mode else self.normal) / 100.0
+
+
+def parse_motion(frame: bytes) -> Optional[MotionProfile]:
+    if frame[:4] not in (b"MS\x01\x40", b"MS\x02\x40") or not _crc_ok(frame):
+        return None
+    normal, fine, mode = frame[10:13]
+    revision, boot = struct.unpack_from("<IQ", frame, 16)
+    if not boot or not revision or mode > 1 or not 10 <= fine <= normal <= 100:
+        return None
+    clutch = frame[13] if frame[2] == 2 else 0
+    if clutch > 3:
+        return None
+    return MotionProfile(boot, revision, normal, fine, mode, clutch)
+
+
+@dataclass(frozen=True)
 class AngleFrame:
     """一侧 7 轴的一次采集快照 (ANGLE v3/v4)。"""
 
@@ -108,6 +142,8 @@ class AngleFrame:
     storage_flags: int
     nack_mask: int
     bus_error_mask: int
+    clutch_held: bool = False
+    clutch_release: int = 0
 
     def valid(self, axis: int) -> bool:
         return bool(self.valid_mask >> axis & 1)
@@ -166,7 +202,8 @@ def parse_angle(frame: bytes) -> Optional[AngleFrame]:
     return AngleFrame(side=side, usb_sequence=f[3], device_time_us=f[4], _zero_revision=f[5],
                       snapshot_sequence=f[6], snapshot_time_us=f[8], raw16=f[9:16],
                       angle_cdeg=angles, zero_active_mask=f[23], valid_mask=f[24],
-                      storage_flags=f[25], nack_mask=f[26], bus_error_mask=f[28])
+                      storage_flags=f[25] & 7, nack_mask=f[26], bus_error_mask=f[28],
+                      clutch_held=bool(f[25] & 128), clutch_release=(f[25] >> 3) & 15)
 
 
 def parse_magnetic(frame: bytes) -> Optional[Tuple[str, Tuple[Diagnostic, ...]]]:

@@ -11,6 +11,7 @@ from omnilink.errors import ZeroCommandError
 from omnilink.protocol import SIDES
 from omnilink.samples import SampleHistoryError
 from .device import ZeroWriteUnconfirmed
+from .motion import MotionSession
 
 
 _REQUEST = struct.Struct("<4sBI")
@@ -33,6 +34,9 @@ _SAMPLE_QUERY = struct.Struct("<BHQq")
 _SAMPLE_HEADER = struct.Struct("<4sBBHQqQH6x")
 _SAMPLE = struct.Struct("<4I7H7h5B3x")
 _SAMPLE_ERRORS = {409: 5, 422: 2, 501: 6, 502: 7, 503: 3, 504: 1}
+_MOTION = 10
+_MOTION_QUERY = struct.Struct("<BBB")  # side mask, align, previously engaged mask
+_MOTION_RESULT = struct.Struct("<QI4B14d")  # profile, then right and left J1-J7 in degrees
 
 
 def _joint_mask(mask):
@@ -147,6 +151,7 @@ class BinaryFeedback:
         task = asyncio.current_task()
         self.clients[task] = writer
         previous = None
+        motion = MotionSession(self.manager)
         try:
             while True:
                 magic, operation, timeout = _REQUEST.unpack(await reader.readexactly(_REQUEST.size))
@@ -167,6 +172,11 @@ class BinaryFeedback:
                     continue
                 if operation == _READ_SAMPLES and timeout == 0:
                     writer.write(await self._read_samples(reader))
+                    await asyncio.wait_for(writer.drain(), timeout=1)
+                    continue
+                if operation == _MOTION and timeout == 0:
+                    request = await asyncio.wait_for(reader.readexactly(_MOTION_QUERY.size), 1)
+                    writer.write(self._motion_request(motion, request))
                     await asyncio.wait_for(writer.drain(), timeout=1)
                     continue
                 if operation > 1:
@@ -198,6 +208,26 @@ class BinaryFeedback:
             writer.close()
             with suppress(OSError, asyncio.TimeoutError):
                 await asyncio.wait_for(writer.wait_closed(), timeout=1)
+
+    @staticmethod
+    def _motion_request(motion, request):
+        payload = b""
+        try:
+            result = motion.query(*_MOTION_QUERY.unpack(request))
+        except TimeoutError:
+            status = 1
+        except ValueError:
+            status = 2
+        except ConnectionError:
+            status = 4
+        else:
+            status = 0
+            p = result["profile"]
+            arms = result["arms"]
+            payload = _MOTION_RESULT.pack(int(p["boot"]), p["revision"], p["normal"], p["fine"],
+                                          p["mode"], p["clutch_mask"],
+                                          *(q for side in SIDES for q in arms.get(side, (0,) * 7)))
+        return _WIFI_HEADER.pack(b"OLC1", status, 0, _WIFI_HEADER.size + len(payload)) + payload
 
     async def _read_samples(self, reader):
         side, limit, generation, after = _SAMPLE_QUERY.unpack(

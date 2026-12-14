@@ -57,7 +57,7 @@ class UpgradeManager:
         manager = self.device
         async with manager.lock:
             if manager.sdk_restarting:
-                raise ValueError("工作台正在重启。")
+                raise ValueError("SDK 服务正在重启。")
             if manager.upgrading:
                 raise ValueError("已有设备升级任务在运行。")
             if (not manager.port or manager.generation != generation

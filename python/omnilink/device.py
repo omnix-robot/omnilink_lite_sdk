@@ -19,6 +19,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple, TypeVar
 from . import protocol as p
 from . import wifi_protocol as wifi
 from . import journal, samples
+from .motion import MotionTracker
 from .errors import Diagnostic, ErrorCode, LinkError, SDKTimeoutError, ZeroCommandError
 
 #: ESP32-S3 原生 USB Serial/JTAG。1001 为应用运行时, 4001 为部分 ROM/驱动下报告的 ID。
@@ -190,6 +191,7 @@ class OmniLink:
         self._write_lock = threading.Lock()
         self._latest: Dict[str, ArmReading] = {}
         self._samples = samples.SampleHistory()
+        self._motion = MotionTracker()
         self._history_http: http.client.HTTPConnection | None = None
         self._sample_replies = None
         self._sample_reference = object()
@@ -295,6 +297,10 @@ class OmniLink:
         """该侧最新一帧; 还没收到过为 None。"""
         with self._lock:
             return self._latest.get(side)
+
+    def motion_snapshot(self):
+        with self._lock:
+            return self._motion.snapshot(time.monotonic()) if self.is_open else None
 
     def _recent_feedback_delays(self):
         with self._lock:
@@ -708,6 +714,7 @@ class OmniLink:
             if self._samples.identify(supported, boot):
                 self._close_history_http()
                 self._latest.clear()
+                self._motion = MotionTracker()
                 self._feedback_delays.clear()
                 self._zero_state.clear()
                 self._magnetic.clear()
@@ -750,12 +757,19 @@ class OmniLink:
                                 now_ns, interval_ms, device_delta / 1000, previous.frame.usb_sequence, angle.usb_sequence,
                             )
                 self.stats.angle_frames[angle.side] += 1
+                self._motion.add(angle, now)
                 self._latest[angle.side] = ArmReading(
                     angle, now, _received_at_ns=now_ns, _frame_count=self.stats.angle_frames[angle.side],
                     _reference=self._sample_reference)
                 listeners = self._listeners
             for callback in listeners:
                 callback(angle)
+            return
+        profile = p.parse_motion(frame)
+        if profile is not None:
+            with self._lock:
+                if profile.boot == self._samples.boot:
+                    self._motion.update(profile, time.monotonic())
             return
         status = p.parse_zero_status(frame)
         if status is not None:
