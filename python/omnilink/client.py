@@ -249,12 +249,26 @@ class Client:
             while True:
                 data, _ = self._motion_data()
                 if data is not None:
-                    return MotionProfile(int(data["boot"]), data["revision"], data["normal"], data["fine"],
-                                         data["mode"], data.get("clutch_mask", 0))
+                    return MotionProfile(int(data["boot"]), data["revision"], data["fine"], data["clutch_mask"])
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None
                 self._condition.wait(remaining)
+
+    def enable_fine_mode(self, *, reach_ratio=1., target=1/3):
+        """Enable momentary scaling for this reader before engaging the robot."""
+        with self._condition:
+            self._scaled.enable_fine_mode(reach_ratio=reach_ratio, target=target)
+
+    def set_fine_pressed(self, pressed: bool):
+        """Set the momentary input. Release on key-up or loss of focus."""
+        with self._condition:
+            self._scaled.set_fine_pressed(pressed)
+
+    def set_clutch_pressed(self, pressed: bool):
+        """Hold this reader's virtual arms. Release rebases the next sample."""
+        with self._condition:
+            self._scaled.set_clutch_pressed(pressed)
 
     def read_scaled_joints(self, side="right", timeout=5) -> list[float]:
         """读取缩放后的输出，按 J1–J7 排列，单位为度。首次读取以当前真实角度为起点。"""
@@ -272,7 +286,15 @@ class Client:
         """Align the requested arms together from a single fresh snapshot, or change neither."""
         return self._scaled_output(sides, timeout, max_age, align=True)
 
-    def _scaled_output(self, sides, timeout, max_age, *, align):
+    def smooth_align_to_real(self, side="right", timeout=0, *, max_age=ANGLE_TIMEOUT) -> list[float]:
+        """Call each tick while held. Resume read_scaled_joints on release to retain progress."""
+        return self.smooth_align_arms_to_real((side,), timeout=timeout, max_age=max_age)[side]
+
+    def smooth_align_arms_to_real(self, sides=SIDES, *, timeout=0, max_age=ANGLE_TIMEOUT) -> dict[str, list[float]]:
+        """Advance a synchronized correction while held. An ordinary scaled read stops it."""
+        return self._scaled_output(sides, timeout, max_age, align=False, smooth=True)
+
+    def _scaled_output(self, sides, timeout, max_age, *, align, smooth=False):
         sides = tuple(sides)
         if not sides or any(side not in SIDES for side in sides) or len(set(sides)) != len(sides):
             raise ValueError("Expected left or right")
@@ -296,7 +318,7 @@ class Client:
                 self._condition.wait(remaining)
 
             try:
-                return self._scaled.output(data, sides, self._references, align=align)
+                return self._scaled.output(data, sides, self._references, align=align, smooth=smooth)
             except ConnectionError as exc:
                 raise ServiceError(str(exc)) from exc
 

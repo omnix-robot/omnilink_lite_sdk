@@ -44,9 +44,10 @@ with Device.open() as arm:
 | 发现主臂 | `Device.discover()` | 列出可选设备及可用串口、SN 和连接方式 |
 | 打开设备会话 | `Device.open()`、`Device.open(port="COM13")`、`Device.open(address=设备IPv4)` | 自动发现、按串口选择，或连接已入网主臂 |
 | 读取最新角度 | `device.read_joints("right")` | J1–J7 的角度列表，连续读取可能得到同一帧 |
-| 读取[缩放后的输出](docs/sdk-usage.zh-CN.md#缩放后的输出) | `device.read_scaled_joints("right")` | J1–J7 的连续角度，单位为度。首次读取从真实姿态开始，切档只改变后续关节增量 |
+| 读取[缩放后的输出](docs/sdk-usage.zh-CN.md#缩放后的输出) | `device.read_scaled_joints("right")` | J1–J7 的连续角度，单位为度。首次读取从真实姿态开始，调节精细速率只改变后续关节增量 |
 | 对齐主臂姿态 | `device.align_to_real("right")` | 暂停跟随并释放离合后调用，返回对齐时的七轴实测角度，保留倍率和零位 |
 | 双臂读取和对齐 | `device.read_scaled_arms()`、`device.align_arms_to_real()` | 两臂来自同一份快照，按 `right`、`left` 取值。对齐失败时保留两侧起点 |
+| 平滑对齐 | `device.smooth_align_to_real("right")`、`device.smooth_align_arms_to_real()` | 按住时每个控制周期调用一次。松开后恢复普通缩放读取，保留已完成的校正。更新后需重启采集服务 |
 | 查询倍率和离合 | `device.motion_profile(timeout=2.5)` | `profile.scale` 是当前倍率，`profile.clutch_held` 表示离合是否保持。无有效状态时返回 `None` |
 | 查看单帧状态 | `device.read_state("right")` | 同一帧的角度、有效掩码、序号、设备采样时间和主机收帧时间 |
 | 枚举串口 | `device.ports()` | 串口名列表 `list[str]` |

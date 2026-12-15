@@ -553,15 +553,13 @@ static int32_t motion(omnilink_client *client, uint8_t mask, uint8_t align,
     omnilink_motion_profile result = {0};
     result.boot = load64(reply);
     result.revision = load32(reply + 8);
-    result.normal = reply[12];
-    result.fine = reply[13];
-    result.mode = reply[14];
-    result.clutch_mask = reply[15];
-    if (!result.boot || !result.revision || result.mode > 1 || result.clutch_mask > 3 ||
-        result.fine < 10 || result.fine > result.normal || result.normal > 100)
+    result.fine = reply[12];
+    result.clutch_mask = reply[13];
+    if (!result.boot || !result.revision || result.clutch_mask > 3 ||
+        result.fine < 10 || result.fine > 100)
         goto invalid;
     result.clutch_held = result.clutch_mask != 0;
-    result.scale = (result.mode ? result.fine : result.normal) / 100.0;
+    result.scale = result.fine / 100.0;
     if (!mask) {
         *profile = result;
         return OMNILINK_OK;
@@ -617,6 +615,16 @@ int32_t OMNILINK_CALL omnilink_align_to_real(omnilink_client *client, uint32_t s
 int32_t OMNILINK_CALL omnilink_align_arms_to_real(omnilink_client *client, double angles[2][OMNILINK_AXES])
 {
     return motion(client, 3, 1, NULL, angles);
+}
+
+int32_t OMNILINK_CALL omnilink_smooth_align_to_real(omnilink_client *client, uint32_t side, double angles[OMNILINK_AXES])
+{
+    return single_motion(client, side, 2, angles);
+}
+
+int32_t OMNILINK_CALL omnilink_smooth_align_arms_to_real(omnilink_client *client, double angles[2][OMNILINK_AXES])
+{
+    return motion(client, 3, 2, NULL, angles);
 }
 
 static int32_t connect_device(omnilink_client *client, uint8_t operation, const char *target)

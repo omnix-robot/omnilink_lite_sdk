@@ -44,6 +44,8 @@ lerobot-teleoperate --teleop.type=omnilink --teleop.id=lite --teleop.service_url
 
 首次接合前先确认主从姿态、轴序和限位。遇到无效反馈或重新设零时暂停跟随，恢复后核对姿态、释放离合，再调用 `teleop.align_to_real()` 立即对齐所选主臂并返回角度。原有 `reengage()` 会在下次读取时建立起点。设备重启后重新连接。详见[缩放后的输出](../../docs/sdk-usage.zh-CN.md#缩放后的输出)。
 
+启用 `device_scale` 后也可以平滑对齐。按键按住期间每个控制周期调用 `teleop.get_action(align_held=True)`，松开后继续调用 `teleop.get_action()`。校正作用于逆解前的主臂关节输入，原有逆解分支持续工作。从臂仍需独立限位和限速。
+
 ### 录制和标定
 
 - 使用 `lerobot-record` 录制时，沿用相同的 `--teleop.*` 和 `--robot.*` 参数，并按 LeRobot 要求提供数据集参数。

@@ -1,7 +1,7 @@
 # Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
 # SPDX-License-Identifier: BSD-3-Clause
 cmake_minimum_required(VERSION 3.16)
-project(omnilink_lite_sdk VERSION 1.0.9 LANGUAGES CXX)
+project(omnilink_lite_sdk VERSION 1.0.10 LANGUAGES CXX)
 
 if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "The OMNILINK LITE C++ SDK supports Windows and Linux")

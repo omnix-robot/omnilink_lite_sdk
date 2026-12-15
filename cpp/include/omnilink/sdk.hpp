@@ -29,7 +29,7 @@ public:
 
     // Wait for the next feedback snapshot. Throws on timeout or connection loss.
     nlohmann::json read_feedback();
-    // Controller settings include scale, mode, normal, fine, clutch_mask and clutch_held.
+    // Controller settings include scale, fine, clutch_mask and clutch_held.
     nlohmann::json motion_profile();
     // J1–J7 in degrees, anchored independently per client. Throws on stale data.
     JointAngles read_scaled_joints(Side side = Side::right);
@@ -37,6 +37,9 @@ public:
     // Pause following first. Returns measured angles and retains the current gain.
     JointAngles align_to_real(Side side = Side::right);
     ArmAngles align_arms_to_real();
+    // Call each tick while held. Switch to scaled reads on release. Enforce follower limits.
+    JointAngles smooth_align_to_real(Side side = Side::right);
+    ArmAngles smooth_align_arms_to_real();
     nlohmann::json status() const;
     // Returns std::nullopt until the connected device has reported its identifier.
     std::optional<std::string> serial_number() const;

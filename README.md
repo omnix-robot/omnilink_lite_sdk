@@ -58,13 +58,17 @@ Recording clients can retrieve ordered samples over a shared, persistent HTTP re
 
 ### Scaled output
 
-Use `device.read_scaled_joints("right")` to feed J1–J7 in degrees to a custom IK adapter. Keep `read_joints()` for measured angles and `read_samples()` for recording. With compatible firmware and collector, `device.motion_profile(timeout=2.5)` returns the settings from the controller or `None` if unavailable. Web and on-device changes affect subsequent joint increments.
+Use `device.read_scaled_joints("right")` to feed J1–J7 in degrees to a custom IK adapter. Keep `read_joints()` for measured angles and `read_samples()` for recording. With compatible firmware and collector, `device.motion_profile(timeout=2.5)` returns the settings from the controller or `None` if unavailable. The precision rate on the controller display affects subsequent joint increments.
 
 Each reader starts at the measured pose. Moving from 60° to 70° at 0.30× yields 63°. Selecting 1× keeps that output, then moving to 75° yields 68°. This scales joint motion. Tool displacement depends on the kinematics. Stop following on invalid or stale feedback. Reopen the handle after a device session change.
 
 To set the current measured pose as the new output, pause following, release the clutch and call `device.align_to_real("right")`. It returns the measured angles immediately. Check the target before resuming. Use `read_scaled_arms()` and `align_arms_to_real()` for both arms in one snapshot. Both must have fresh seven-axis feedback. Alignment affects only this handle and keeps the gain and device zero unchanged. The web preview has its own alignment. The controller reports clutch state in `profile.clutch_held`.
 
-C++ provides the same five methods on `omnilink::Client`, with `omnilink::Side::right` or `left` for a single arm. The C equivalents are `omnilink_read_scaled_joints`, `omnilink_align_to_real`, `omnilink_read_scaled_arms`, `omnilink_align_arms_to_real` and `omnilink_get_motion_profile`. Update and restart the collector before using these methods.
+For smooth alignment, call `device.smooth_align_to_real("right")` or `device.smooth_align_arms_to_real()` once per control tick while the button is held. On release, resume the corresponding scaled reads. They preserve the progress made so far. A clutch event or a gap of more than 200 ms between sampled steps cancels the correction. Resume ordinary scaled reads before starting another correction. On stale feedback or a changed reference, pause following and check the pose before realigning.
+
+The synchronized quintic correction follows the shortest angular path and preserves continuous angles across ±180°. Its nominal limits are 60°/s and 180°/s². Leader motion still contributes to the output. Enforce joint, speed and acceleration limits on the follower.
+
+C++ provides the same methods on `omnilink::Client`, with `omnilink::Side::right` or `left` for a single arm. C uses the `omnilink_` prefix, including `omnilink_smooth_align_to_real` and `omnilink_smooth_align_arms_to_real`. Query the profile with `omnilink_get_motion_profile`. Update and restart the collector before using these methods.
 
 ## C API
 

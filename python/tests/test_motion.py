@@ -1,6 +1,7 @@
 """Check acquisition, skipped frames between calls, and per-reader scaled output."""
 
 import struct
+from dataclasses import replace
 
 import pytest
 
@@ -15,13 +16,11 @@ from omnilink.service.motion import MotionSession
 BOOT = 2**63 + 17
 
 
-def status(revision=1, mode=1, fine=30, boot=BOOT, clutch=None):
+def status(revision=1, fine=30, boot=BOOT, clutch=0, version=3):
     frame = bytearray(64)
-    frame[:4] = b"MS\x01\x40"
-    frame[10:13] = bytes((100, fine, mode))
-    if clutch is not None:
-        frame[2], frame[13] = 2, clutch
-        struct.pack_into("<I", frame, 28, 1)
+    frame[:4] = b"MS" + bytes((version, 64))
+    frame[10], frame[13] = fine, clutch
+    struct.pack_into("<I", frame, 28, 1)
     struct.pack_into("<IQ", frame, 16, revision, boot)
     struct.pack_into("<H", frame, 62, p.crc16(frame[:62]))
     return bytes(frame)
@@ -46,16 +45,133 @@ def publish(client, motion, generation=5):
                     "motion": motion, "arms": arms})
 
 
+@pytest.fixture
+def position(device):
+    tracker = MotionTracker()
+    tracker.update(p.parse_motion(status(clutch=0)), 0)
+
+    def feed(us, right, left=0, flags=0, zero=0, valid=127, clock=None):
+        for side, q in (("right", right), ("left", left)):
+            frame = p.parse_angle(angle(q, side, us, storage_flags=flags | 3, zero_rev=zero,
+                                        valid=valid if side == "left" else 127))
+            sample = replace(frame, snapshot_time_us=(us if clock is None else clock) & 0xFFFFFFFF)
+            tracker.add(sample, us / 1e6)
+        data = tracker.snapshot(us / 1e6)
+        publish(device, data)
+        return data
+    return feed
+
+
+def test_smooth_pair_at_300_hz_retains_scale_and_stops_on_completion(device, position):
+    position(0, 0)
+    device.read_scaled_arms()
+    values = []
+    for tick in range(401):
+        position(1000 + round(tick * 1e6 / 300), 5000, -2500)
+        pair = device.smooth_align_arms_to_real()
+        assert device.smooth_align_arms_to_real() == pair
+        values.append(pair["right"][0])
+        assert pair["left"][0] == pytest.approx(-values[-1] / 2, abs=.0001)
+    assert values[0] == 15 and values[-1] == 50
+    assert all(0 <= b - a <= .2001 for a, b in zip(values, values[1:]))
+    position(1350000, 6000, -2500)
+    assert device.smooth_align_arms_to_real()["right"][0] == 53
+    assert device.read_scaled_arms()["right"][0] == 53
+    assert device.motion_profile().scale == .3
+    assert device.align_to_real()[0] == 60
+
+
+def test_smooth_release_replans_for_motion_and_wraps_clock_and_angles(device, position):
+    position(0, 17900, clock=2**32-20000)
+    device.read_scaled_joints()
+    position(10000, -17900, clock=2**32-10000)
+    assert device.smooth_align_to_real()[0] == 179.6
+    position(185000, -17900, clock=165000)
+    assert device.smooth_align_to_real()[0] == 180.3
+    position(360000, -17900)
+    assert device.read_scaled_joints()[0] == 180.3
+    assert device.smooth_align_to_real()[0] == 180.3
+    for t in range(460000, 1260000, 100000):
+        position(t, -17700)
+        result = device.smooth_align_to_real()[0]
+    assert result == 183
+    assert device.read_scaled_joints()[0] == 183
+
+
+@pytest.mark.parametrize("fault", ["clutch", "missed", "clock", "skipped", "axes", "zero", "stale", "old"])
+def test_smooth_does_not_catch_up_after_interruption(device, position, fault):
+    position(0, 0)
+    device.read_scaled_arms()
+    position(10000, 1000, -1000)
+    assert device.smooth_align_arms_to_real()["right"][0] == 3
+    position(110000, 1000, -1000)
+    before = device.smooth_align_arms_to_real()
+    assert 3 < before["right"][0] < 10
+    if fault in ("clutch", "missed", "clock", "skipped"):
+        position(210000, 1000, -1000, flags={"clutch": 128, "missed": 8}.get(fault, 0),
+                 clock=1000 if fault == "clock" else None)
+        if fault == "skipped":
+            position(320000, 1000, -1000)
+        assert device.smooth_align_arms_to_real() == before
+        position(380000, 1000, -1000, flags=8 if fault in ("clutch", "missed") else 0)
+        assert device.smooth_align_arms_to_real() == before
+        assert device.read_scaled_arms() == before
+        assert device.smooth_align_arms_to_real() == before
+        return
+    data = position(210000, 1000, -1000, valid=63 if fault == "axes" else 127, zero=int(fault == "zero"))
+    if fault == "stale":
+        data["arms"]["left"]["age"] = .21
+    elif fault == "old":
+        del data["arms"]["left"]["snapshot_time_us"]
+    publish(device, data)
+    with pytest.raises(TimeoutError if fault in ("axes", "stale") else ConnectionError):
+        device.smooth_align_arms_to_real()
+    position(300000, 1000, -1000, zero=int(fault == "zero"))
+    if fault != "old":
+        with pytest.raises(ConnectionError):
+            device.smooth_align_arms_to_real()
+    assert device.align_arms_to_real()["right"][0] == 10
+
+
+def test_native_smooth_wire_operation_is_distinct_from_immediate(position):
+    class Manager:
+        generation = 3
+        device = None
+
+    class Source:
+        is_open = True
+        def motion_snapshot(self):
+            return self.sample
+
+    Manager.device = Source()
+    session = MotionSession(Manager)
+    Manager.device.sample = position(0, 0)
+    session.query(3, 0, 0)
+    Manager.device.sample = position(10000, 1000, -1000)
+    assert session.query(3, 2, 3)["arms"]["right"][0] == 3
+    session.query(0, 0, 3)
+    Manager.device.sample = position(110000, 1000, -1000)
+    reply = BinaryFeedback._motion_request(session, bytes((3, 2, 3)))
+    assert reply[4] == 0
+    step = struct.unpack_from("<14d", reply, 24)
+    assert 3 < step[0] < 10 and step[7] == -step[0]
+    assert session.query(3, 0, 3)["arms"]["right"][0] == step[0]
+    assert session.query(3, 1, 3)["arms"]["right"][0] == 10
+    assert BinaryFeedback._motion_request(session, bytes((3, 3, 3)))[4] == 2
+    with pytest.raises(ConnectionError):
+        MotionSession(Manager).query(3, 2, 3)
+
+
 def test_malformed_or_out_of_order_profile():
-    assert p.parse_motion(status()) == MotionProfile(BOOT, 1, 100, 30, 1)
-    for frame in (status(0), status(boot=0), status(mode=2), status(fine=9), status(fine=101),
+    assert p.parse_motion(status()) == MotionProfile(BOOT, 1, 30)
+    for frame in (status(0), status(boot=0), status(version=1), status(version=2), status(fine=9), status(fine=101),
                   status()[:-1], status()[:-2] + b"\0\0"):
         assert p.parse_motion(frame) is None
     tracker = MotionTracker()
     tracker.update(p.parse_motion(status(0xFFFFFFFF)), 0)
-    tracker.update(p.parse_motion(status(1, 0)), 1)
+    tracker.update(p.parse_motion(status(1, fine=100)), 1)
     tracker.update(p.parse_motion(status(0xFFFFFFFE)), 2)
-    tracker.update(p.parse_motion(status(1, 1)), 3)
+    tracker.update(p.parse_motion(status(1, fine=30)), 3)
     assert tracker.profile.scale == 1
     assert tracker.snapshot(3.5) is None
 
@@ -71,7 +187,7 @@ def test_scale_is_applied_at_acquisition_and_raw_angles_are_intact(device):
         assert device.read_scaled_joints() == [60, 2, 3, 4, 5, 6, 7]
         assert device.motion_profile().boot == BOOT
         source._dispatch(angle(7000, seq=2))
-        source._dispatch(status(2, 0))
+        source._dispatch(status(2, fine=100))
         source._dispatch(angle(-1000, seq=2))  # duplicate sequence
         publish(second, source.motion_snapshot())
         assert second.read_scaled_joints()[0] == 70
@@ -168,12 +284,12 @@ def test_clutch_with_delayed_status_releases_without_catchup(device):
     assert pair(1, 6000, 0) == [60, 60]
     assert pair(2, 7000, 0) == [63, 63]
     assert pair(3, 300, 128) == [63, 63]  # marker arrives before status
-    tracker.update(p.parse_motion(status(2, mode=0, clutch=3)), .04)
+    tracker.update(p.parse_motion(status(2, fine=100, clutch=3)), .04)
     assert pair(4, -5500, 128) == [63, 63]
     assert device.motion_profile().clutch_held
     assert pair(5, -6000, 8) == [63, 63]  # first free sample
     assert pair(6, -5700, 8) == [66, 66]
-    tracker.update(p.parse_motion(status(3, mode=0, clutch=0)), .07)
+    tracker.update(p.parse_motion(status(3, fine=100, clutch=0)), .07)
     assert pair(8, 15000, 16) == [66, 66]  # all held samples skipped
     assert pair(9, 15100, 16) == [67, 67]
     assert not device.motion_profile().clutch_held
@@ -273,6 +389,7 @@ def test_native_sessions_do_not_realign_on_reconnect_or_loss():
         response = BinaryFeedback._motion_request(session, bytes((3, 0, 3 if i else 0)))
         header = struct.unpack_from("<4sBBH", response)
         assert header == (b"OLC1", 0, 0, 136)
+        assert response[20:24] == bytes((30, 0, 0, 0))
         angles = struct.unpack_from("<14d", response, 24)
         assert angles[0] == 60 + 3*i and angles[7] == -angles[0]
     new_session = MotionSession(Manager)

@@ -106,12 +106,16 @@ class OmniLinkTeleop(Teleoperator):
         self._mappers = {s: ArmMapper(self.mapping, s) for s in self.sides}
 
     # ---------------------------------------------------------------- 数据
-    def get_action(self) -> Dict[str, float]:
+    def get_action(self, *, align_held: bool = False) -> Dict[str, float]:
+        """Use align_held each tick to blend the scaled input without resetting IK."""
         if not self.is_connected:
             raise ConnectionError(f"{self} 未连接" + (f": {self._dev.error}" if self._dev and self._dev.error else ""))
         action: Dict[str, float] = {}
+        if align_held and not self.config.device_scale:
+            raise ValueError("平滑对齐需要启用 device_scale")
         if self.config.device_scale:
-            leaders = self._dev.read_scaled_arms(self.sides, timeout=0, max_age=self.config.stale_timeout_s)
+            read = self._dev.smooth_align_arms_to_real if align_held else self._dev.read_scaled_arms
+            leaders = read(self.sides, timeout=0, max_age=self.config.stale_timeout_s)
             for side, leader in leaders.items():
                 # Avoid iterating the IK solver on an unchanged input, including gain-only changes.
                 cached = self._scaled_actions.get(side)

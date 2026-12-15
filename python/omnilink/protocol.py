@@ -7,7 +7,7 @@
   - ANGLE v3 (右臂) / v4 (左臂): 同步头 5A A5
   - ZC 零位命令 (主机 → 设备), ZS 零位状态 (设备 → 主机)
   - MG v1 磁场诊断
-  - MS v1/v2 遥操作倍率及双臂离合状态
+  - MS v3 精细速率及双臂离合状态
 其他帧由接收端跳过。
 """
 from __future__ import annotations
@@ -94,13 +94,11 @@ def _crc_ok(frame: bytes) -> bool:
 
 @dataclass(frozen=True)
 class MotionProfile:
-    """Controller settings. Percentages are integers, mode 0 is normal and 1 is fine."""
+    """One shared precision rate in integer percent and the clutch state."""
 
     boot: int
     revision: int
-    normal: int
     fine: int
-    mode: int
     clutch_mask: int = 0  # bit 0 chest display, bit 1 web switch
 
     @property
@@ -109,20 +107,17 @@ class MotionProfile:
 
     @property
     def scale(self) -> float:
-        return (self.fine if self.mode else self.normal) / 100.0
+        return self.fine / 100.0
 
 
 def parse_motion(frame: bytes) -> Optional[MotionProfile]:
-    if frame[:4] not in (b"MS\x01\x40", b"MS\x02\x40") or not _crc_ok(frame):
+    if frame[:4] != b"MS\x03\x40" or not _crc_ok(frame):
         return None
-    normal, fine, mode = frame[10:13]
+    fine, clutch = frame[10], frame[13]
     revision, boot = struct.unpack_from("<IQ", frame, 16)
-    if not boot or not revision or mode > 1 or not 10 <= fine <= normal <= 100:
+    if not boot or not revision or not 10 <= fine <= 100 or clutch > 3:
         return None
-    clutch = frame[13] if frame[2] == 2 else 0
-    if clutch > 3:
-        return None
-    return MotionProfile(boot, revision, normal, fine, mode, clutch)
+    return MotionProfile(boot, revision, fine, clutch)
 
 
 @dataclass(frozen=True)
@@ -144,6 +139,7 @@ class AngleFrame:
     bus_error_mask: int
     clutch_held: bool = False
     clutch_release: int = 0
+    fine_held: bool = False
 
     def valid(self, axis: int) -> bool:
         return bool(self.valid_mask >> axis & 1)
@@ -191,7 +187,7 @@ def parse_angle(frame: bytes) -> Optional[AngleFrame]:
     angles = f[16:23]
     if min(angles) < -18000 or max(angles) >= 18000:
         return None
-    extended_mask = f[27]
+    extended_mask = f[27] & ALL_AXES_MASK
     if extended_mask:
         angles = tuple(
             angle + (36000 if angle < 0 else -36000) if extended_mask & (1 << slot) else angle
@@ -203,7 +199,8 @@ def parse_angle(frame: bytes) -> Optional[AngleFrame]:
                       snapshot_sequence=f[6], snapshot_time_us=f[8], raw16=f[9:16],
                       angle_cdeg=angles, zero_active_mask=f[23], valid_mask=f[24],
                       storage_flags=f[25] & 7, nack_mask=f[26], bus_error_mask=f[28],
-                      clutch_held=bool(f[25] & 128), clutch_release=(f[25] >> 3) & 15)
+                      clutch_held=bool(f[25] & 128), clutch_release=(f[25] >> 3) & 15,
+                      fine_held=bool(f[27] & 128))
 
 
 def parse_magnetic(frame: bytes) -> Optional[Tuple[str, Tuple[Diagnostic, ...]]]:

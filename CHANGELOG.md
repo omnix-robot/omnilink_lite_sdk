@@ -2,6 +2,18 @@
 
 ## 待发布
 
+## 1.0.10
+
+- 支持控制器 1.0.8 的精细速率和双臂离合。旧版双档接口已移除，请同步更新固件并重启采集服务。
+- Python 新增精细模式和按住离合接口。松开离合后从新位置继续，停手时保持虚拟关节角。
+- 直接使用精细模式时可指定主臂模型，分别限制末端位置和朝向偏差。
+
+English
+
+- Supports the single precision rate and dual-arm clutch in controller firmware 1.0.8. The two-preset API has been removed. Update the controller and restart the collector.
+- Python adds momentary precision and clutch controls. Release the clutch to continue from the new hand position. The virtual pose stays fixed when the arm is still.
+- Supply a leader model to FineMode to set separate position and orientation limits at the end effector.
+
 ## 1.0.9
 
 - Python、C 和 C++ 支持读取单臂或双臂缩放后的关节角度、对齐主臂姿态，以及查询倍率和离合状态。

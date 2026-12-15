@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(omnilink_c_sdk VERSION 1.0.9 LANGUAGES C)
+project(omnilink_c_sdk VERSION 1.0.10 LANGUAGES C)
 
 if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "The OmniLink C SDK supports Windows and Linux")

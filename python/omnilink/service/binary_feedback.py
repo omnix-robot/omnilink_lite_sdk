@@ -36,7 +36,7 @@ _SAMPLE = struct.Struct("<4I7H7h5B3x")
 _SAMPLE_ERRORS = {409: 5, 422: 2, 501: 6, 502: 7, 503: 3, 504: 1}
 _MOTION = 10
 _MOTION_QUERY = struct.Struct("<BBB")  # side mask, align, previously engaged mask
-_MOTION_RESULT = struct.Struct("<QI4B14d")  # profile, then right and left J1-J7 in degrees
+_MOTION_RESULT = struct.Struct("<QI2B2x14d")  # boot, revision, fine %, clutch, padded to 16, then right and left J1-J7
 
 
 def _joint_mask(mask):
@@ -224,8 +224,7 @@ class BinaryFeedback:
             status = 0
             p = result["profile"]
             arms = result["arms"]
-            payload = _MOTION_RESULT.pack(int(p["boot"]), p["revision"], p["normal"], p["fine"],
-                                          p["mode"], p["clutch_mask"],
+            payload = _MOTION_RESULT.pack(int(p["boot"]), p["revision"], p["fine"], p["clutch_mask"],
                                           *(q for side in SIDES for q in arms.get(side, (0,) * 7)))
         return _WIFI_HEADER.pack(b"OLC1", status, 0, _WIFI_HEADER.size + len(payload)) + payload
 

@@ -129,7 +129,7 @@ public:
 
     Json read_feedback() { return exchange(socket_, "/ws/feedback"); }
 
-    Json motion(unsigned mask, bool align = false) {
+    Json motion(unsigned mask, unsigned align = 0) {
         // A request obtains a fresh snapshot even after a long pause between calls.
         const Json query = {{"mask", mask}, {"align", int(align)}, {"engaged", engaged_}};
         auto result = exchange(motion_socket_, "/ws/motion", query);
@@ -140,7 +140,7 @@ public:
         return result;
     }
 
-    JointAngles joints(Side side, bool align) {
+    JointAngles joints(Side side, unsigned align) {
         if (side != Side::left && side != Side::right) {
             throw std::invalid_argument("Expected left or right");
         }
@@ -148,7 +148,7 @@ public:
         return motion(right ? 1 : 2, align).at("arms").at(right ? "right" : "left").get<JointAngles>();
     }
 
-    ArmAngles arms(bool align) {
+    ArmAngles arms(unsigned align) {
         auto values = motion(3, align).at("arms");
         return {values.at("right").get<JointAngles>(), values.at("left").get<JointAngles>()};
     }
@@ -216,6 +216,8 @@ JointAngles Client::read_scaled_joints(Side side) { return impl_->joints(side, f
 ArmAngles Client::read_scaled_arms() { return impl_->arms(false); }
 JointAngles Client::align_to_real(Side side) { return impl_->joints(side, true); }
 ArmAngles Client::align_arms_to_real() { return impl_->arms(true); }
+JointAngles Client::smooth_align_to_real(Side side) { return impl_->joints(side, 2); }
+ArmAngles Client::smooth_align_arms_to_real() { return impl_->arms(2); }
 Json Client::status() const { return joint_snapshot(impl_->request("/api/status")); }
 std::optional<std::string> Client::serial_number() const {
     auto value = impl_->request("/api/device/info").at("serial_number");

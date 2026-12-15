@@ -101,7 +101,7 @@ typedef struct omnilink_pose {
 typedef struct omnilink_motion_profile {
     uint64_t boot;
     uint32_t revision;
-    uint8_t normal, fine, mode, clutch_mask; /* integer percentages, mode 1 = fine */
+    uint8_t fine, clutch_mask; /* precision rate in integer percent, clutch sources */
     double scale;
     uint8_t clutch_held;
 } omnilink_motion_profile;
@@ -155,6 +155,12 @@ OMNILINK_API int32_t OMNILINK_CALL omnilink_read_scaled_arms(omnilink_client *cl
 OMNILINK_API int32_t OMNILINK_CALL omnilink_align_to_real(omnilink_client *client, uint32_t side,
     double angles_deg[OMNILINK_AXES]);
 OMNILINK_API int32_t OMNILINK_CALL omnilink_align_arms_to_real(omnilink_client *client,
+    double angles_deg[2][OMNILINK_AXES]);
+/* Call each tick while held. Resume ordinary scaled reads on release to
+ * stop correcting and retain the current offset. Enforce follower limits. */
+OMNILINK_API int32_t OMNILINK_CALL omnilink_smooth_align_to_real(omnilink_client *client, uint32_t side,
+    double angles_deg[OMNILINK_AXES]);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_smooth_align_arms_to_real(omnilink_client *client,
     double angles_deg[2][OMNILINK_AXES]);
 /* Wait for newer feedback or a state change since the last successful read.
  * timeout_ms is 0 through 60000, excluding transport overhead. Both read functions

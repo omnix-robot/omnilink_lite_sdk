@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "omnilink-sdk"
-version = "1.0.9"
+version = "1.0.10"
 description = "OMNILINK LITE 双臂主臂 SDK (USB, Windows/Linux/macOS)"
 authors = [{ name = "全为具身科技有限公司 (OmniX Robotics)" }]
 license = { text = "BSD-3-Clause" }

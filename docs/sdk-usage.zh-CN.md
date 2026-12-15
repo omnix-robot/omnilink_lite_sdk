@@ -41,7 +41,7 @@ with Device.open() as arm:
 
 ## 缩放后的输出
 
-独立网页的「缩放后的输出 → 缩放倍率」和胸屏的「设置 → 遥操作倍率」共用控制器的倍率设置。当 SDK 占用 USB 串口时，可用胸屏或让独立网页通过 Wi-Fi 连接同一控制器调节倍率。用支持倍率的固件和采集服务，保持同一个设备句柄，在控制循环里读取缩放后的输出。
+在胸屏「设置 → 精细模式」调节左右臂共用的精细速率。保持同一个 SDK 句柄，在控制循环中读取缩放后的输出。Studio 预览使用本页的速率设置。Python 按键接口见[精细模式与离合](fine-mode.zh-CN.md)。
 
 ```python
 from omnilink import Device
@@ -52,7 +52,7 @@ with Device.open() as device:
     print(device.read_scaled_arms())            # 同一份采集快照里的双臂输出，要求两臂都有效
 ```
 
-两个单臂接口都按 J1–J7 排列，单位为度。自定义逆解只需将主臂输入改为 `read_scaled_joints()`，沿用原来的方向、偏置和弧度换算。每侧首次读取以实测姿态为起点。各句柄独立建立起点，重复读取同一帧不会重复累加。普通切档无需重新对齐。
+两个单臂接口都按 J1–J7 排列，单位为度。自定义逆解只需将主臂输入改为 `read_scaled_joints()`，沿用原来的方向、偏置和弧度换算。每侧首次读取以实测姿态为起点。各句柄独立建立起点，重复读取同一帧不会重复累加。调整速率无需重新对齐。
 
 | 真实关节角 | 当前倍率 | 缩放后的输出 |
 | --- | --- | --- |
@@ -63,13 +63,13 @@ with Device.open() as device:
 
 采集进程按接收顺序展开角度，逐帧累加「关节增量 × 当前倍率」。切回 1× 会保留此前形成的偏移。倍率作用于关节增量，末端实际位移取决于机构和逆解。从臂控制器仍需限制行程、速度和加速度。
 
-- `device.motion_profile(timeout=2.5)` 等待设备倍率状态，超时返回 `None`。`profile.scale` 为当前倍率，`normal` 和 `fine` 为整数百分比，`mode` 为 0（正常）或 1（缓动）。默认 `timeout=0` 只查缓存，首次调用会启动反馈订阅。
+- `device.motion_profile(timeout=2.5)` 等待设备精细参数，超时返回 `None`。`profile.fine` 为整数百分比，`profile.scale` 为对应的小数倍率。默认 `timeout=0` 只查缓存，首次调用会启动反馈订阅。
 - `read_scaled_joints()` 首次最多等待 5 秒。任一关节无效、角度超过 200 ms 未更新或倍率超过 2.5 秒未刷新时，已接合的读取会报错，不会自动切到 1×。部分编码器离线时仍可用 `read_joints()` 查看有效轴。
 - 收到 `TimeoutError` 或 `ConnectionError` 时先暂停跟随。反馈中断或重新设零后，核对主从姿态，再显式对齐。设备会话变更后重新打开句柄。
 
 ### 对齐主臂姿态
 
-主动对齐会让缩放后的输出直接变为实测角度，可能产生跳变。先暂停从臂跟随并释放离合，再在控制循环外单次调用。确认新目标适合从臂当前位置后再恢复跟随。
+**立即对齐**会让缩放后的输出直接变为实测角度，可能产生跳变。先暂停从臂跟随并释放离合，再在控制循环外单次调用。确认新目标适合从臂当前位置后再恢复跟随。
 
 ```python
 angles = device.align_to_real("right")     # 返回对齐时的七轴实测角度
@@ -78,19 +78,36 @@ target = device.read_scaled_joints("right")  # 后续从该起点继续按倍率
 
 对齐只影响当前句柄的选定侧，保留倍率、设备零位和其他读取者的起点。网页按钮只对齐本页预览。两臂一起对齐用 `device.align_arms_to_real()`，任一侧缺轴、数据过期或离合保持时，两侧都不会改动。旧接口 `reset_scaled_joints()` 清除起点，留到下次读取时再建立。
 
+**平滑对齐**在原倍率的增量上逐步校正偏移。接合后每个控制周期只选下面一种读取方式，松开时切回普通缩放读取，保留已完成的校正。不要把同一周期的平滑读取和普通读取串起来调用。
+
+```python
+# align_held 来自当前按键状态。接合期间保持同一组主臂
+if dual_arm:
+    arms = device.smooth_align_arms_to_real() if align_held else device.read_scaled_arms(timeout=0)
+else:
+    q = (device.smooth_align_to_real("right") if align_held
+         else device.read_scaled_joints("right", timeout=0))
+```
+
+建议保持主臂静止直到完成。各轴沿最短角度方向同步校正，跨越 ±180° 时保持输出连续。每段五次曲线至少持续 0.35 秒，按最大角差计算时长，校正项的设计上限为 60°/s 和 180°/s²。主臂移动产生的缩放增量仍会叠加。若段末偏差仍超过 0.05°，会继续下一段。从臂仍需独立限制关节位置、速度和加速度。
+
+离合动作或相邻平滑读取的采样时间差超过 200 ms 会终止这次校正。松开并执行普通缩放读取后才能再次启动。缺轴、反馈过期、零位变化或重连时报错，先暂停跟随并核对姿态。平滑读取不能代替中断后的重新接合。
+
 | 操作 | C++ 的 `omnilink::Client` | C |
 | --- | --- | --- |
 | 读取单臂 | `read_scaled_joints(Side::right)` | `omnilink_read_scaled_joints(client, OMNILINK_RIGHT, q)` |
 | 对齐单臂 | `align_to_real(Side::right)` | `omnilink_align_to_real(client, OMNILINK_RIGHT, q)` |
+| 平滑对齐单臂 | `smooth_align_to_real(Side::right)` | `omnilink_smooth_align_to_real(client, OMNILINK_RIGHT, q)` |
 | 读取双臂 | `read_scaled_arms()` | `omnilink_read_scaled_arms(client, arms)` |
 | 对齐双臂 | `align_arms_to_real()` | `omnilink_align_arms_to_real(client, arms)` |
+| 平滑对齐双臂 | `smooth_align_arms_to_real()` | `omnilink_smooth_align_arms_to_real(client, arms)` |
 | 倍率和离合 | `motion_profile()` | `omnilink_get_motion_profile(client, &profile)` |
 
 C 使用 `double q[7]`、`double arms[2][7]` 和 `omnilink_motion_profile profile`，右臂索引 0，左臂索引 1。仅在返回 `OMNILINK_OK` 时使用结果。C++ 双臂结果有 `.right` 和 `.left`，失败时抛出异常。两者都请求当前采集快照，缺少新鲜数据时立即报错。原始反馈和历史采样仍为实测值。更新 SDK 后重启采集服务。
 
 ### 双臂离合
 
-已接合时，网页点开「双臂离合」或在胸屏按住「按住离合」，确认开启后可收回主臂。两处均释放后，首帧只更新测量基准，后续从原输出继续。无需重新对齐，也无需调用 `reset_scaled_joints()` 或 `reengage()`。使用 `motion_profile().clutch_held` 查询控制器的最近状态，先检查返回的倍率配置是否为 `None`。该状态供显示，采集进程按每个样本的标志处理离合。
+已接合时，在胸屏按住「按住离合」，确认开启后可收回主臂。两处均释放后，首帧只更新测量基准，后续从原输出继续。无需重新对齐，也无需调用 `reset_scaled_joints()` 或 `reengage()`。使用 `motion_profile().clutch_held` 查询控制器的最近状态，先检查返回的倍率配置是否为 `None`。该状态供显示，采集进程按每个样本的标志处理离合。
 
 离合只保持 `read_scaled_joints()`、`read_scaled_arms()` 和启用 `device_scale` 的插件输出。真实角度、原始采集和用户直接读取实测角度的控制程序照常更新。首次接合时若离合已开启，先解除离合、核对姿态。缺轴、设零、重启及断线沿用原有中断处理。升级后重新启动采集进程。网页的「预览离合」仅适用于旧固件的本地演示。
 

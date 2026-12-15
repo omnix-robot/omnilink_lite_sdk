@@ -232,6 +232,12 @@ def test_scaled_ik_preserves_branch_and_does_not_iterate_on_gain_change(tmp_path
             dev.read_scaled_arms.return_value = {"right": [value] + [0] * 6}
             assert t.get_action()["a"] == pytest.approx(-value + 5)
         assert [call[0] for call in ik.calls] == ["engage", "step", "step"]
+        dev.smooth_align_arms_to_real.return_value = {"right": [69] + [0] * 6}
+        assert t.get_action(align_held=True)["a"] == pytest.approx(-64)
+        dev.smooth_align_arms_to_real.assert_called_once_with(t.sides, timeout=0, max_age=t.config.stale_timeout_s)
+        dev.read_scaled_arms.return_value = dev.smooth_align_arms_to_real.return_value
+        assert t.get_action()["a"] == pytest.approx(-64)
+        assert [call[0] for call in ik.calls] == ["engage", "step", "step", "step"]
         dev.read_scaled_arms.side_effect = TimeoutError()
         with pytest.raises(TimeoutError):
             t.get_action()

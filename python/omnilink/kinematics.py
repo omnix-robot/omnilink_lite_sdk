@@ -29,11 +29,23 @@ def _axis_rotation(axis, angle):
     return (*(component * sin(angle / 2) for component in axis), cos(angle / 2))
 
 
-@lru_cache(maxsize=4)
-def _chain(side, urdf):
+@lru_cache(maxsize=16)
+def _chain(side, urdf, tip=None):
     root = ElementTree.parse(urdf).getroot()
     joints = {joint.get("name"): joint for joint in root.findall("joint")}
     names = [f"{side}_arm_base_joint", *(f"{side}_joint_{index}" for index in range(1, AXES + 1))]
+    if tip is not None:
+        # Follow fixed descendants of J7 only. A missing TCP must never fall back to J7.
+        by_child = {joint.find("child").get("link"): joint for joint in joints.values()}
+        suffix = []
+        child = tip
+        while child != f"{side}_link_{AXES}":
+            joint = by_child.get(child)
+            if joint is None or joint.get("type") != "fixed" or joint.get("name") in suffix:
+                raise ValueError(f"Expected a fixed {side} TCP in {urdf}: {tip!r}")
+            suffix.append(joint.get("name"))
+            child = joint.find("parent").get("link")
+        names.extend(reversed(suffix))
     chain = []
     parent = "base_link"
     for index, name in enumerate(names):
@@ -50,7 +62,7 @@ def _chain(side, urdf):
                                        _axis_rotation((0, 1, 0), pitch)),
                              _axis_rotation((1, 0, 0), roll))
         axis = None
-        if index:
+        if 1 <= index <= AXES:
             if joint.get("type") not in ("revolute", "continuous"):
                 raise ValueError(f"Unexpected joint type for {name}")
             xyz_axis = tuple(map(float, joint.find("axis").get("xyz").split()))
@@ -64,8 +76,8 @@ def _chain(side, urdf):
     return parent, chain
 
 
-def forward_kinematics(side, angles_deg, *, urdf=None):
-    """Return the terminal link pose in base_link. Angles are J1–J7 in degrees."""
+def forward_kinematics(side, angles_deg, *, urdf=None, tip=None):
+    """Return J7 or a named fixed descendant in base_link. Input is J1–J7 in degrees."""
     if side not in SIDES:
         raise ValueError("Expected left or right")
     angles = tuple(angles_deg)
@@ -77,8 +89,8 @@ def forward_kinematics(side, angles_deg, *, urdf=None):
 
     if urdf is None and (active := current_model()) is not None:
         urdf = active[2] / MODEL_FILE
-    link, chain = _chain(side, Path(urdf) if urdf is not None else BUNDLED_URDF)
-    if urdf is None:
+    link, chain = _chain(side, Path(urdf) if urdf is not None else BUNDLED_URDF, tip)
+    if urdf is None and tip is None:
         try:
             native = library()
         except OSError:
