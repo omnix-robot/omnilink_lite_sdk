@@ -8,8 +8,8 @@ from .protocol import AXES, SIDES
 _LIMITS = {
     "left": ((-158, -40, -158, -125, -159.260299005, -105, -125),
              (158, 150, 158, 125, 156.739700995, 105, 125)),
-    "right": ((-158, -35, -158, -125, -158, -105, -125),
-              (158, 215, 158, 125, 158, 105, 125)),
+    "right": ((-158, -215, -158, -125, -158, -105, -125),
+              (158, 40, 158, 125, 158, 105, 125)),
 }
 # Upper bounds in metres, each joint to index trigger. Sum downstream
 # URDF translation lengths, rounded up. This also bounds motion near singularities.

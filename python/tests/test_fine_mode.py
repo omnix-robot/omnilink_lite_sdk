@@ -35,10 +35,19 @@ def test_cap_limits_repress_and_independent_axes():
     assert math.radians(70-q[0])*.625<=.050000001
     assert tick(s,3.,70,False,4)[0]==q[0]
     assert tick(s,3.005,70,True,4)[0]==q[0]
-    assert tick(s,3.01,250,True,-100)[1]>=-35.000001
+    assert -100 <= tick(s,3.01,250,True,-100)[1] < -35
     assert all(l<=x<=h for l,x,h in zip(s.low,s.virtual,s.high))
     with pytest.raises(ConnectionError):
         tick(s,4.,0,False)
+
+
+@pytest.mark.parametrize("side,low,high", [("left", -40, 150), ("right", -215, 40)])
+def test_j2_travel(side, low, high):
+    mode = FineMode(side)
+    assert (mode.low[1], mode.high[1]) == pytest.approx((math.radians(low), math.radians(high)))
+    for i, angle in enumerate([low-1, low, -180.01, -180, -179.99, -90, 0, high, high+1]):
+        actual = tick(mode, i*.01, 0, False, angle)
+        assert actual[1] == pytest.approx(max(low, min(angle, high)))
 
 
 def test_api_pair_clock_wrap_clutch_and_restart(device,position):
