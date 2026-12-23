@@ -1,8 +1,20 @@
 # 更新日志
 
-## 待发布
+## 1.0.11
 
-- 将精细模式下右臂 J2 的默认行程修正为 −215° 至 +40°，左臂 J2 仍为 −40° 至 +150°。
+- 补齐三种语言的本机连接、单臂与双臂实测读数、采样与发送时间、精细键和离合。新增 C++17 `omnilink::Device`，保留 `Client`。
+- 采集时复用已校验的双帧解码结果，保留原始帧读取方式。
+- 新增保存精细速率的接口，Python 为 `set_fine_rate()`，C 和 C++ 同步提供。左右臂、胸屏、Studio 和 SDK 共用同一个值，重启后保留。升级后请重启采集服务。
+- 精细模式默认使用设备上的速率，不再固定为 1/3。需要固定倍率时传入 `target`。
+- 修正精细模式的 J2 默认行程，左臂为 −40° 至 +215°，右臂为 −215° 至 +40°。
+
+English
+
+- Adds local device selection, measured single and dual-arm feedback, explicit sample and send times, and momentary controls across Python, C and C++. C++17 Device complements the existing Client.
+- Reuses validated paired frames during acquisition while preserving raw frame access.
+- Adds `set_fine_rate()` in Python, C and C++ to save the precision rate on the controller. Both arms, the chest display, Studio and the SDK share one value that survives a restart. Restart the collector after updating.
+- Precision mode follows the rate stored on the device instead of a fixed 1/3. Pass `target` to use a fixed rate.
+- Corrects the default J2 travel in precision mode to −40° to +215° on the left arm and −215° to +40° on the right arm.
 
 ## 1.0.10
 

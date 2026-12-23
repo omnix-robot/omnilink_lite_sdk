@@ -39,9 +39,13 @@ with Device.open() as arm:
 
 `read_joints()` 和 `read_state()` 取最新快照。即使上一次反馈仍然有效，两次调用也可能返回同一序号。`read_state` 的 `device_time_us` 对应设备采样时间，`received_at_ns` 来自主机单调时钟。没有新鲜反馈时最多等待 `timeout` 秒，默认 5 秒。超过时限会抛出 `TimeoutError`；设备连接代次改变会抛出 `ConnectionError`，此时重新打开设备，并开始新的记录段。
 
+用 `read_states()` 或 `read_arms()` 从同一份快照读取两臂，按 `"right"` 和 `"left"` 取值。状态中的 `snapshot_time_us` 是采样时间，`sent_at_us` 是发送时间。详见[三种语言的接口、时间和异常对照](api-parity.zh-CN.md)。
+
 ## 缩放后的输出
 
-在胸屏「设置 → 精细模式」调节左右臂共用的精细速率。保持同一个 SDK 句柄，在控制循环中读取缩放后的输出。Studio 预览使用本页的速率设置。Python 按键接口见[精细模式与离合](fine-mode.zh-CN.md)。
+胸屏「设置 → 精细模式」、Studio「精细模式」与 SDK 共用一个精细速率，左右臂同时生效。用 `saved = device.set_fine_rate(30)` 保存到设备，读取 `saved.fine` 核对结果。传入 10 至 100 的整数百分比，默认 30%。USB 与 Wi-Fi 均可使用。更新 SDK 后请重启采集服务。
+
+编辑开始时可用 `profile = device.motion_profile(timeout=2.5)` 读取当前值。确认不是 `None` 后，用 `device.set_fine_rate(30, expected=profile)` 防止覆盖编辑期间其他端的更新。发生冲突或未收到确认时，先核对设备当前值。保存操作只在用户修改设置时调用。保持同一个 SDK 句柄，在控制循环中读取缩放后的输出。Python 按键接口见[精细模式与离合](fine-mode.zh-CN.md)。
 
 ```python
 from omnilink import Device
@@ -102,6 +106,7 @@ else:
 | 对齐双臂 | `align_arms_to_real()` | `omnilink_align_arms_to_real(client, arms)` |
 | 平滑对齐双臂 | `smooth_align_arms_to_real()` | `omnilink_smooth_align_arms_to_real(client, arms)` |
 | 倍率和离合 | `motion_profile()` | `omnilink_get_motion_profile(client, &profile)` |
+| 保存双臂精细速率 | `set_fine_rate(30)` | `omnilink_set_fine_rate(client, 30)` |
 
 C 使用 `double q[7]`、`double arms[2][7]` 和 `omnilink_motion_profile profile`，右臂索引 0，左臂索引 1。仅在返回 `OMNILINK_OK` 时使用结果。C++ 双臂结果有 `.right` 和 `.left`，失败时抛出异常。两者都请求当前采集快照，缺少新鲜数据时立即报错。原始反馈和历史采样仍为实测值。更新 SDK 后重启采集服务。
 

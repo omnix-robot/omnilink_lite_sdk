@@ -52,6 +52,13 @@ class WifiConnectBody(BaseModel):
     address: ipaddress.IPv4Address
 
 
+class FineRateBody(BaseModel):
+    # JSON clients carry the 64-bit boot identifier as a decimal string.
+    boot: str = Field(pattern=r"^[1-9][0-9]{0,19}$")
+    revision: int = Field(strict=True, ge=1, lt=2**32)
+    fine: int = Field(strict=True, ge=10, le=100)
+
+
 class ZeroBody(BaseModel):
     mask: int = Field(ge=1, le=127)
     undo_token: str | None = Field(default=None, max_length=64)
@@ -326,31 +333,15 @@ def create_app(*, demo: bool | None = None,
         return {"ports": await asyncio.to_thread(manager.ports)}
 
     if collector:
-        attach_lock = asyncio.Lock()
-
         @app.post("/api/session/open", dependencies=[Depends(require_same_origin)], include_in_schema=False)
         async def open_session(body: SessionOpen):
-            if body.address and (body.address.is_multicast or body.address.is_unspecified or str(body.address) == "255.255.255.255"):
-                raise HTTPException(422, "请输入设备的 Wi-Fi IPv4 地址。")
-            async with attach_lock:
-                target = str(body.address) if body.address else body.port
-                mode = "wifi" if body.address else "usb"
-                if manager.port:
-                    if target and (target != manager.port or mode != manager.mode):
-                        raise HTTPException(409, "正在采集另一台设备，请先关闭该设备会话。")
-                    if not manager.device or not manager.device.is_open:
-                        raise HTTPException(409, "设备正在重连。")
-                else:
-                    if not target:
-                        ports = await asyncio.to_thread(manager.ports)
-                        if len(ports) != 1:
-                            raise HTTPException(409, f"请选择 USB 设备。可用串口：{ports}")
-                        target = ports[0]
-                    try:
-                        await manager.connect(target, mode=mode)
-                    except (ValueError, OSError) as exc:
-                        raise HTTPException(409, str(exc)) from exc
-                return {"generation": manager.generation}
+            try:
+                generation = await manager.attach(body.port, str(body.address) if body.address else None)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            except OSError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            return {"generation": generation}
 
 
     @app.get("/api/errors")
@@ -400,6 +391,19 @@ def create_app(*, demo: bool | None = None,
     @app.get("/api/device/wifi")
     async def wifi_status():
         return await wifi_result(manager.wifi_status)
+
+    @app.post("/api/device/motion/fine", dependencies=[Depends(require_same_origin)])
+    async def set_fine_rate(body: FineRateBody):
+        try:
+            profile = await manager.set_fine_rate(body.fine, int(body.boot), body.revision)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except TimeoutError as exc:
+            raise HTTPException(504, str(exc)) from exc
+        except (OSError, RuntimeError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"boot": str(profile.boot), "revision": profile.revision, "fine": profile.fine,
+                "clutch_mask": profile.clutch_mask, "clutch_held": profile.clutch_held, "scale": profile.scale}
 
     @app.post("/api/device/wifi/rate", dependencies=[Depends(require_same_origin)])
     async def set_wifi_feedback_rate(body: dict):

@@ -4,6 +4,7 @@ import secrets
 import time
 
 from omnilink.device import OmniLink, find_ports
+from omnilink._selection import select, usb_devices, with_active
 from omnilink.errors import LinkError, SDKTimeoutError, ZeroCommandError
 from omnilink.protocol import ZERO_UNDO_AVAILABLE, ZERO_UNDO_SUPPORTED
 from omnilink.samples import SampleHistoryError
@@ -82,12 +83,43 @@ class DeviceManager:
                 raise SampleHistoryError(409, "Device connection changed while reading samples")
         return result
 
-    async def connect(self, port: str, *, mode="usb", reconnect=False, after_upgrade=False):
+    def discover(self):
+        devices = [] if self.demo else usb_devices()
+        if self.demo or (self.device and self.device.is_open):
+            return with_active(devices, self.port, self.serial_number, self.mode)
+        return devices
+
+    async def attach(self, port=None, address=None, serial_number=None):
+        """Subscribe to the active device or open a unique match. Never replace it."""
+        if serial_number is None:
+            port, address = select(port, address, None, self.discover)
+        else:
+            port, address = await asyncio.to_thread(select, port, address, serial_number, self.discover)
+        target = address or port
+        mode = "wifi" if address else "usb"
+        if not target and not self.port:
+            ports = await asyncio.to_thread(self.ports)
+            if len(ports) != 1:
+                raise ConnectionError(f"请选择 USB 设备。可用串口：{ports}")
+            target = ports[0]
+        await self.connect(target, mode=mode, attach=True)
+        return self.generation
+
+    async def connect(self, port: str, *, mode="usb", reconnect=False, after_upgrade=False, attach=False):
         async with self.lock:
             if self.upgrading and not after_upgrade:
                 if reconnect:
                     return
                 raise ValueError("设备升级中，请等待升级完成。")
+            if attach:
+                if self.port:
+                    if port and (port != self.port or (not self.demo and mode != self.mode)):
+                        raise ConnectionError("正在采集另一台设备，请先关闭该设备会话。")
+                    if not self.demo and not (self.device and self.device.is_open):
+                        raise ConnectionError("设备正在重连。")
+                    return
+                if not port:
+                    raise ConnectionError("设备连接已变更，请重新打开设备。")
             if reconnect and (not self.reconnect or self.port != port or (not self.demo and self.mode != mode)):
                 return
             if self.port == port and (self.demo or (self.mode == mode and self.device and self.device.is_open)):
@@ -249,6 +281,13 @@ class DeviceManager:
             "valid_mask": 127,
             "storage_flags": 3 if any(value is not None for value in self.demo_offsets[side]) else 1,
         }
+
+    async def set_fine_rate(self, percent: int, boot: int, revision: int):
+        async with self.lock:
+            device = self.device
+            if self.upgrading or device is None or not device.is_open:
+                raise ConnectionError("请连接设备并等待升级结束")
+            return await asyncio.to_thread(device.set_fine_rate, percent, boot, revision)
 
     async def zero(self, side: str, operation: str, mask: int, undo_token: str | None = None):
         async with self.lock:

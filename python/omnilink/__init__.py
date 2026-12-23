@@ -22,4 +22,4 @@ from .unwrap import Unwrapper
 __all__ = ["Device", "JointState", "Client", "Feedback", "ServiceError", "ZeroResult", "ZeroUndo", "ArmReading", "AngleFrame", "forward_kinematics",
            "CartesianScaler", "FineMode", "MotionProfile", "parse_motion", "ZeroStatus", "parse_angle", "parse_zero_status", "Unwrapper", "AXES", "SIDES",
            "ALL_AXES_MASK", "Diagnostic", "ErrorCode", "LinkError", "SDKTimeoutError", "ZeroCommandError"]
-__version__ = "1.0.10"
+__version__ = "1.0.11"

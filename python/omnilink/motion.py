@@ -60,15 +60,17 @@ class ScaledReader:
         # A completed or cancelled hold stays inactive until an ordinary read.
         self._holds: dict[frozenset, _Blend | None] = {}
         self.fine = {}
+        self._device_rate = False
         self._fine_samples = {}
         self._pressed = False
         self._clutch = False
         self._clutch_cycle = 0
 
-    def enable_fine_mode(self, *, reach_ratio, target=1/3):
+    def enable_fine_mode(self, *, reach_ratio, target=None):
         if self.anchors:
             raise RuntimeError("请先停止跟随并重置缩放锚点")
-        self.fine = {s: FineMode(s, reach_ratio=reach_ratio, target=target) for s in SIDES}
+        self.fine = {s: FineMode(s, reach_ratio=reach_ratio, target=1. if target is None else target) for s in SIDES}
+        self._device_rate = target is None
         self._pressed = False
 
     def set_fine_pressed(self, pressed):
@@ -91,6 +93,8 @@ class ScaledReader:
         for side in sides:
             p = data["arms"][side]
             scaler = copy(self.fine[side])
+            if self._device_rate:
+                scaler.set_target(data["fine"] / 100)
             clock = p["snapshot_time_us"]
             raw = tuple(v/100 for v in p["cdeg"])
             release = (self._clutch_cycle,p["clutch_release"])

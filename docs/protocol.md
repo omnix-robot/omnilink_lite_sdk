@@ -68,6 +68,8 @@ After COBS decoding, expect header `5A A5 03 40` and CRC `0x692D` (least signifi
 
 ID byte 42 advertises precision settings in bit 5 and clutch support in bit 6. The controller sends a 64-byte `MS 03 40` status frame on changes and about once a second. Byte 10 contains the shared precision rate as an integer from 10 to 100 percent. Bytes 11 and 12 are reserved. The nonzero uint32 revision starts at offset 16. The uint64 boot ID at offset 20 matches offset 44 of the ID frame. Commands use `MC 02 40`.
 
+To save a precision rate, set MC byte 8 to 1, put the percentage in byte 10 and copy the original revision and boot ID to offsets 16 and 20. Use a nonzero uint32 request ID at offset 4. Send the sealed packet over USB with COBS framing or as one binary message on `/ws/workbench`. Confirm the matching MS request ID, boot ID, zero result in byte 9 and saved rate. On a conflict or timeout, read the current state before deciding whether to write again.
+
 MS v3 byte 13 reports the chest display and web clutch in bits 0 and 1. Offset 28 holds the web clutch revision (uint32). ANGLE byte 58 retains storage flags in bits 0–2. Bit 7 marks a held sample. Bits 3–6 count releases of the last active clutch source modulo 16. Keep the scaled total and update the measurement baseline if either sample is held or the release count changed. This also handles skipped samples during a hold.
 
 ANGLE frames retain measured values. The Python SDK weights subsequent joint increments for [scaled output](../README.md#scaled-output).

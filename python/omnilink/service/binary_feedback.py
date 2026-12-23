@@ -35,6 +35,13 @@ _SAMPLE_HEADER = struct.Struct("<4sBBHQqQH6x")
 _SAMPLE = struct.Struct("<4I7H7h5B3x")
 _SAMPLE_ERRORS = {409: 5, 422: 2, 501: 6, 502: 7, 503: 3, 504: 1}
 _MOTION = 10
+_SET_FINE_RATE = 11
+_ATTACH, _DISCOVER, _READER, _SAVE_PROFILE = range(12, 16)
+_SELECTOR = struct.Struct("<BH")  # auto, USB, Wi-Fi, serial number + UTF-8 byte count
+_DEVICE = struct.Struct("<B256s64s")
+_READER_REQUEST = struct.Struct("<BBdd")  # command, key or side, reach ratio, local target (0 = device)
+_SAVED_PROFILE = struct.Struct("<QIBB")
+_FINE_RATE_REQUEST = struct.Struct("<QIB")  # boot, expected revision, integer percent
 _MOTION_QUERY = struct.Struct("<BBB")  # side mask, align, previously engaged mask
 _MOTION_RESULT = struct.Struct("<QI2B2x14d")  # boot, revision, fine %, clutch, padded to 16, then right and left J1-J7
 
@@ -126,6 +133,12 @@ class BinaryFeedback:
                     keys.append(None)
             records.append((record, revision if record is not None else None))
 
+        # A boot change can occur on the reader thread between arm reads.
+        # Never label data from a new generation with the old generation.
+        if manager.generation != generation:
+            generation = manager.generation
+            keys = [None] * len(SIDES)
+            records = [(None, None)] * len(SIDES)
         identity = (generation, state, *keys)
         if identity == self.identity:
             return
@@ -166,7 +179,11 @@ class BinaryFeedback:
                     writer.write(_SERIAL_NUMBER.pack(b"OLS1", 0, 0, _SERIAL_NUMBER.size, serial_number))
                     await asyncio.wait_for(writer.drain(), timeout=1)
                     continue
-                if _CONNECT_USB <= operation <= _ZERO and timeout == 0:
+                if _ATTACH <= operation <= _SAVE_PROFILE and timeout == 0:
+                    writer.write(await self._local_request(reader, operation, motion))
+                    await asyncio.wait_for(writer.drain(), timeout=1)
+                    continue
+                if (_CONNECT_USB <= operation <= _ZERO or operation == _SET_FINE_RATE) and timeout == 0:
                     writer.write(await self._control_request(reader, operation))
                     await asyncio.wait_for(writer.drain(), timeout=1)
                     continue
@@ -174,9 +191,9 @@ class BinaryFeedback:
                     writer.write(await self._read_samples(reader))
                     await asyncio.wait_for(writer.drain(), timeout=1)
                     continue
-                if operation == _MOTION and timeout == 0:
+                if operation == _MOTION:
                     request = await asyncio.wait_for(reader.readexactly(_MOTION_QUERY.size), 1)
-                    writer.write(self._motion_request(motion, request))
+                    writer.write(await self._wait_motion(motion, request, timeout))
                     await asyncio.wait_for(writer.drain(), timeout=1)
                     continue
                 if operation > 1:
@@ -209,6 +226,19 @@ class BinaryFeedback:
             with suppress(OSError, asyncio.TimeoutError):
                 await asyncio.wait_for(writer.wait_closed(), timeout=1)
 
+    async def _wait_motion(self, motion, request, timeout_ms):
+        # Wait only for initial engagement. Never retry or conceal a stale active arm.
+        mask, _, engaged = _MOTION_QUERY.unpack(request)
+        deadline = time.monotonic() + timeout_ms / 1000
+        while True:
+            reply = self._motion_request(motion, request)
+            remaining = deadline - time.monotonic()
+            if reply[4] != 1 or mask & engaged or remaining <= 0:
+                return reply
+            # Profile-only changes need not publish a new OLF1 packet.
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self.changed.wait(), min(remaining, .02))
+
     @staticmethod
     def _motion_request(motion, request):
         payload = b""
@@ -219,7 +249,7 @@ class BinaryFeedback:
         except ValueError:
             status = 2
         except ConnectionError:
-            status = 4
+            status = 3 if motion.generation is not None else 4
         else:
             status = 0
             p = result["profile"]
@@ -251,11 +281,61 @@ class BinaryFeedback:
                                            page["generation"], page["next_after"], page["missing"], len(records)) + payload
         return _SAMPLE_HEADER.pack(b"OLH1", status, side, _SAMPLE_HEADER.size, 0, -1, 0, 0)
 
+    async def _local_request(self, reader, operation, motion):
+        """Extensions for local Device handles. Legacy OLF1 and motion replies stay unchanged."""
+        async def read(layout):
+            return layout.unpack(await asyncio.wait_for(reader.readexactly(layout.size), 1))
+
+        status, payload = 0, b""
+        try:
+            if operation == _ATTACH:
+                kind, size = await read(_SELECTOR)
+                name = (await asyncio.wait_for(reader.readexactly(size), 1)).decode()
+                if kind > 3 or size > 256 or bool(kind) != bool(size) or motion.generation is not None:
+                    raise ValueError("Invalid device selector")
+                args = {("port", "address", "serial_number")[kind - 1]: name} if kind else {}
+                motion.generation = await self.manager.attach(**args)
+                payload = struct.pack("<QQ", self.session, motion.generation)
+            elif operation == _DISCOVER:
+                records = []
+                for item in await asyncio.to_thread(self.manager.discover):
+                    mode = {"usb": 1, "wifi": 2, "demo": 4}[item["mode"]]
+                    port, serial = item["port"].encode(), (item["serial_number"] or "").encode()
+                    if len(records) >= 128 or len(port) > 256 or len(serial) > 64:
+                        raise RuntimeError("Discovery response exceeds wire limits")
+                    records.append(_DEVICE.pack(mode, port, serial))
+                payload = b"".join(records)
+            elif operation == _READER:
+                motion.configure(*await read(_READER_REQUEST))
+            elif operation == _SAVE_PROFILE:
+                boot, revision, percent = await read(_FINE_RATE_REQUEST)
+                if not boot or not revision or not 10 <= percent <= 100:
+                    raise ValueError("Invalid precision rate request")
+                motion.check_generation()
+                profile = await self.manager.set_fine_rate(percent, boot, revision)
+                payload = _SAVED_PROFILE.pack(profile.boot, profile.revision, profile.fine, profile.clutch_mask)
+        except TimeoutError:
+            status = 1
+        except ValueError:
+            status = 2
+        except OSError:
+            status = 3
+        except RuntimeError:
+            status = 4
+        return _WIFI_HEADER.pack(b"OLC1", status, 0, _WIFI_HEADER.size + len(payload)) + payload
+
     async def _control_request(self, reader, operation):
         payload = b""
         status = 0
         try:
-            if operation == _ZERO:
+            if operation == _SET_FINE_RATE:
+                boot, revision, percent = _FINE_RATE_REQUEST.unpack(
+                    await asyncio.wait_for(reader.readexactly(_FINE_RATE_REQUEST.size), 1)
+                )
+                if not boot or not revision or not 10 <= percent <= 100:
+                    raise ValueError("Invalid precision rate request")
+                await self.manager.set_fine_rate(percent, boot, revision)
+            elif operation == _ZERO:
                 side, op, mask, token = _ZERO_REQUEST.unpack(
                     await asyncio.wait_for(reader.readexactly(_ZERO_REQUEST.size), 1)
                 )

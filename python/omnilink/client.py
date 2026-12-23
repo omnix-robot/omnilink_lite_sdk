@@ -230,7 +230,8 @@ class Client:
         snapshot = self._snapshot
         if snapshot is None:
             return None, 0.0
-        if snapshot["generation"] != getattr(self, "_generation", snapshot["generation"]):
+        if hasattr(self, "_generation") and (
+                snapshot["generation"] != self._generation or snapshot["state"] != "connected"):
             raise ServiceError("设备连接已变更，请重新打开设备。")
         elapsed = (time.perf_counter_ns() - self._snapshot_time_ns) / 1e9
         data = snapshot.get("motion")
@@ -255,8 +256,33 @@ class Client:
                     return None
                 self._condition.wait(remaining)
 
-    def enable_fine_mode(self, *, reach_ratio=1., target=1/3):
-        """Enable momentary scaling for this reader before engaging the robot."""
+    def set_fine_rate(self, percent: int, *, expected: MotionProfile | None = None) -> MotionProfile:
+        """Save the shared 10–100% rate. Pass the profile from the start of an edit to detect conflicts."""
+        if type(percent) is not int or not 10 <= percent <= 100:
+            raise ValueError("Expected an integer precision rate from 10 to 100")
+        current = self.motion_profile(timeout=2.5)
+        if current is None:
+            raise TimeoutError("未收到精细速率和离合状态")
+        if expected is not None and current != expected:
+            raise ServiceError("设备设置已变化，请重新读取精细速率", 409)
+        data = self._request("/api/device/motion/fine", {
+            "boot": str(current.boot), "revision": current.revision, "fine": percent,
+        })
+        saved = MotionProfile(int(data["boot"]), data["revision"], data["fine"], data["clutch_mask"])
+        if saved.boot != current.boot or saved.fine != percent:
+            raise ServiceError("设备未确认精细速率，请读取设备状态")
+        # The HTTP acknowledgement can precede the next feedback tick. Keep the
+        # original sample totals intact until the collector publishes the change.
+        if saved.revision != current.revision:
+            with self._condition:
+                def updated():
+                    motion, _ = self._motion_data()
+                    return motion is None or motion["revision"] != current.revision
+                self._condition.wait_for(updated, timeout=ANGLE_TIMEOUT)
+        return saved
+
+    def enable_fine_mode(self, *, reach_ratio=1., target=None):
+        """Follow the device rate while pressed, unless given a local target override."""
         with self._condition:
             self._scaled.enable_fine_mode(reach_ratio=reach_ratio, target=target)
 
@@ -414,7 +440,10 @@ class Client:
         path = f"/api/samples/{side}?limit={limit}"
         if generation is not None:
             path += f"&generation={generation}&after={after}"
-        return self._request(path)
+        page = self._request(path)
+        if hasattr(self, "_generation") and page["generation"] != self._generation:
+            raise ServiceError("设备连接已变更，请重新打开设备。", 409)
+        return page
 
     def ports(self) -> list[str]:
         return self._request("/api/ports")["ports"]
@@ -441,6 +470,10 @@ class Client:
     def connect_wifi(self, address: str) -> dict:
         """Connect the SDK service to the device's Wi-Fi IPv4 address."""
         return _snapshot_in_joint_order(self._request("/api/device/connect/wifi", {"address": address}))
+
+    def disconnect_device(self) -> dict:
+        """Disconnect the service's device for all clients. close() only releases this client."""
+        return _snapshot_in_joint_order(self._request("/api/device/disconnect", {}))
 
     def wifi_status(self) -> dict:
         """Read the device's Wi-Fi status using its active USB connection."""

@@ -212,6 +212,13 @@ Client::~Client() = default;
 
 Json Client::read_feedback() { return joint_snapshot(impl_->read_feedback()); }
 Json Client::motion_profile() { return impl_->motion(0).at("profile"); }
+Json Client::set_fine_rate(int percent) {
+    if (percent < 10 || percent > 100)
+        throw std::invalid_argument("Expected a precision rate from 10 to 100");
+    const auto profile = motion_profile();
+    return impl_->request("/api/device/motion/fine", {{"boot", profile.at("boot")},
+                         {"revision", profile.at("revision")}, {"fine", percent}});
+}
 JointAngles Client::read_scaled_joints(Side side) { return impl_->joints(side, false); }
 ArmAngles Client::read_scaled_arms() { return impl_->arms(false); }
 JointAngles Client::align_to_real(Side side) { return impl_->joints(side, true); }
@@ -219,8 +226,9 @@ ArmAngles Client::align_arms_to_real() { return impl_->arms(true); }
 JointAngles Client::smooth_align_to_real(Side side) { return impl_->joints(side, 2); }
 ArmAngles Client::smooth_align_arms_to_real() { return impl_->arms(2); }
 Json Client::status() const { return joint_snapshot(impl_->request("/api/status")); }
+Json Client::device_info() const { return impl_->request("/api/device/info"); }
 std::optional<std::string> Client::serial_number() const {
-    auto value = impl_->request("/api/device/info").at("serial_number");
+    auto value = device_info().at("serial_number");
     if (value.is_null()) {
         return std::nullopt;
     }
@@ -239,6 +247,9 @@ Json Client::connect_device(const std::string& port) const {
 }
 Json Client::connect_wifi(const std::string& address) const {
     return joint_snapshot(impl_->request("/api/device/connect/wifi", {{"address", address}}));
+}
+Json Client::disconnect_device() const {
+    return joint_snapshot(impl_->request("/api/device/disconnect", Json::object()));
 }
 Json Client::wifi_status() const { return impl_->request("/api/device/wifi"); }
 Json Client::configure_wifi(const std::string& ssid, const std::string& password) const {

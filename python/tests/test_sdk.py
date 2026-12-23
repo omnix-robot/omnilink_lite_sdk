@@ -109,6 +109,10 @@ def test_angle_pair_is_independent_after_a_dropped_or_corrupt_packet():
     stream = p.frame_wire(lost_or_damaged) + wire
     assert list(splitter.feed(stream[:-8])) == []
     first, second = map(p.parse_angle, splitter.feed(stream[-8:]))
+    live = p.FrameSplitter()
+    assert list(live.feed(stream, decoded_pairs=True)) == [first, second]
+    assert live.angle_pair_packets == 1
+    assert live.angle_pair_wire_bytes == len(wire)
     assert first.usb_sequence == 0xffffffff
     assert second.usb_sequence == second.snapshot_sequence == 0
     assert second.device_time_us == second.snapshot_time_us == 300

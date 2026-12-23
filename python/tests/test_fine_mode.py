@@ -41,17 +41,17 @@ def test_cap_limits_repress_and_independent_axes():
         tick(s,4.,0,False)
 
 
-@pytest.mark.parametrize("side,low,high", [("left", -40, 150), ("right", -215, 40)])
+@pytest.mark.parametrize("side,low,high", [("left", -40, 215), ("right", -215, 40)])
 def test_j2_travel(side, low, high):
     mode = FineMode(side)
     assert (mode.low[1], mode.high[1]) == pytest.approx((math.radians(low), math.radians(high)))
-    for i, angle in enumerate([low-1, low, -180.01, -180, -179.99, -90, 0, high, high+1]):
+    for i, angle in enumerate([low-1, low, -180.01, -180, -179.99, -90, 0, 90, 179.99, 180, 180.01, high, high+1]):
         actual = tick(mode, i*.01, 0, False, angle)
         assert actual[1] == pytest.approx(max(low, min(angle, high)))
 
 
 def test_api_pair_clock_wrap_clutch_and_restart(device,position):
-    device.enable_fine_mode()
+    device.enable_fine_mode(target=1/3)  # Explicit local override remains supported.
     position(0,0,clock=0xffff0000)
     device.read_scaled_arms()
     device.set_fine_pressed(True)
@@ -70,6 +70,22 @@ def test_api_pair_clock_wrap_clutch_and_restart(device,position):
     position(330000,850,-850,flags=8,clock=0xffff0000+330000)
     assert device.read_scaled_joints()[0]==pytest.approx(2.5)
     assert device.align_to_real()[0]==pytest.approx(8.5)
+
+
+def test_momentary_mode_tracks_device_rate_without_resetting_both_arms(device,position):
+    from test_motion import publish
+    device.enable_fine_mode()
+    position(0,0)
+    device.read_scaled_arms()
+    device.set_fine_pressed(True)
+    position(100000,300,-300)
+    q=device.read_scaled_arms()
+    assert [q[s][0] for s in ("right","left")]==pytest.approx([.9,-.9])
+    for tick, value, expected in [(110000,300,.9),(120000,400,1.9)]:
+        sample = position(tick,value,-value)
+        publish(device, dict(sample, fine=100, revision=2))
+        q=device.read_scaled_arms()
+        assert [q[s][0] for s in ("right","left")]==pytest.approx([expected,-expected])
 
 
 def test_wire_flag_does_not_change_angles():

@@ -22,7 +22,7 @@ OmniLink Lite 提供公开的 USB 串口协议。官方 SDK 是协议的参考�
 | --- | --- | --- | --- |
 | [**Python**](python/) | `Device.open()` 本机采集，`Client(url)` 连接设备服务 | Windows x64 离线包使用 Python 3.12 | Windows USB 已实测，macOS 可用远程客户端 |
 | [**C**](python/native/) | `omnilink::c` | C11、CMake 3.16+、Python 3（构建时） | Windows · Linux |
-| [**C++**](cpp/) | `omnilink::sdk` | C++17、CMake 3.16+ | Windows · Linux |
+| [**C++**](cpp/) | `omnilink::device`、`omnilink::sdk` | C++17、CMake 3.16+ | Windows · Linux |
 
 ## 快速上手
 
@@ -49,6 +49,7 @@ with Device.open() as arm:
 | 双臂读取和对齐 | `device.read_scaled_arms()`、`device.align_arms_to_real()` | 两臂来自同一份快照，按 `right`、`left` 取值。对齐失败时保留两侧起点 |
 | 平滑对齐 | `device.smooth_align_to_real("right")`、`device.smooth_align_arms_to_real()` | 按住时每个控制周期调用一次。松开后恢复普通缩放读取，保留已完成的校正。更新后需重启采集服务 |
 | 查询倍率和离合 | `device.motion_profile(timeout=2.5)` | `profile.scale` 是当前倍率，`profile.clutch_held` 表示离合是否保持。无有效状态时返回 `None` |
+| 保存精细速率 | `device.set_fine_rate(30)` | 传入 10 至 100 的整数百分比，返回设备确认的 `MotionProfile`。左右臂、胸屏和 Studio 共用，重启保留。更新 SDK 后请重启采集服务 |
 | 查看单帧状态 | `device.read_state("right")` | 同一帧的角度、有效掩码、序号、设备采样时间和主机收帧时间 |
 | 枚举串口 | `device.ports()` | 串口名列表 `list[str]` |
 | 连接设备 | `device.connect_device("COM13")` 或 `device.connect_wifi("192.168.1.50")` | 设备状态字典，连接失败抛出 `ServiceError` |
@@ -96,7 +97,9 @@ with Client.local() as device:
 
 查到设备 IPv4 地址后，可调用 `device.connect_wifi(address)` 切换到无线反馈。开放网络使用空密码。也可以用设备屏幕加入 Wi-Fi，再把屏幕显示的 IPv4 地址传给 SDK。
 
-录制完整轨迹时可调用 `read_samples()`。SDK 复用设备的 HTTP 连接补读并返回每页的 `missing`。
+同一台控制器只向一个 UDP 接收端反馈。使用支持心跳保护的固件时，切换上位机前应先关闭原连接。原接收端停止心跳约 1.2 秒后新端可以接手。多个应用可通过同一 SDK 服务共享反馈。
+
+录制完整轨迹时可调用 `read_samples()`。SDK 复用设备的 HTTP 连接补读并返回每页的 `missing`。按返回的游标持续读取，避免超出板端每臂 256 帧的历史窗口。实时跟随应检查最新数据的年龄，补读数据仅用于还原历史。
 
 设备概况与 `device.status()["wifi_udp_stalls_1h"]` 显示当前 Wi-Fi 连接最近一小时的收包停顿次数。相邻数据报的主机接收间隔达到 100 ms 计一次。`device.errors()` 中的 `WIFI_UDP_STALL` 带有 `udp` 字段，包含包序号、启动标识、设备发送时刻、主机接收时刻及两端间隔。包序连续时，若设备发送间隔也变长，可检查设备调度和发送资源；若仅主机接收间隔变长，可查无线传输和主机收包调度。跳序或乱序时需结合后续样本及轨迹缺口判断。设备和主机各用自己的单调时钟。
 
@@ -203,7 +206,17 @@ int main(void)
 
 ## C++ 集成
 
-构建依赖 C++17、CMake 3.16+、Boost 1.74+ 和 nlohmann/json 3.10+。应用链接 `omnilink::sdk`。
+本机实测角、双臂快照、精细键和离合可使用 [C++17 Device](cpp/include/omnilink/device.hpp)，应用链接 `omnilink::device`。在根目录配置 `-DOMNILINK_BUILD_CPP=OFF` 可仅构建本机接口，免去 Boost 和 JSON 依赖。需先启动本机 SDK 服务。见 [Python、C、C++ 接口对照和时间语义](docs/api-parity.zh-CN.md)。
+
+```cpp
+#include <omnilink/device.hpp>
+// 在函数内使用
+auto arm = omnilink::Device::open();
+auto states = arm.read_states();
+auto j1 = states.right.angles_deg[0];  // std::optional<double>
+```
+
+原有 HTTP 和 WebSocket 客户端 `omnilink::Client` 依赖 C++17、CMake 3.16+、Boost 1.74+ 和 nlohmann/json 3.10+。应用链接 `omnilink::sdk`。
 
 ```cpp
 #include <omnilink/sdk.hpp>
@@ -219,7 +232,7 @@ auto angles = frame.at("arms").at("right").at("angles");
 
 | 字段 | 含义 |
 | --- | --- |
-| `angles_deg()` / `angles` | 每臂依序返回 J1–J7。设备输出零位校正后的单圈角度，范围为 `[-180°, 180°)`，分辨率为 0.01°。无效轴在 Python 为 `None`，在 C++ JSON 中为 `null` |
+| `angles_deg()` / `angles` | 每臂依序返回 J1–J7。设备输出零位校正后的连续角度，可跨过 ±180°，分辨率为 0.01°。无效轴在 Python 为 `None`，在 C++ JSON 中为 `null` |
 | `raw16` | 固件上传的 7 个原始编码器值 |
 | `valid_mask` | bit 0–6 分别表示 J1–J7 是否有效 |
 | `usb_sequence` | 每侧独立的 USB 帧序号，跳号统计可从设备对象读取 |

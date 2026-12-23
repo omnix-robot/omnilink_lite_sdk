@@ -110,6 +110,19 @@ class MotionProfile:
         return self.fine / 100.0
 
 
+def fine_rate_command(request_id: int, percent: int, boot: int, revision: int) -> bytes:
+    """Raw MC v2 command. USB adds COBS framing, Wi-Fi sends the payload directly."""
+    if type(percent) is not int or not 10 <= percent <= 100:
+        raise ValueError("Expected an integer precision rate from 10 to 100")
+    if not (0 < request_id < 2**32 and 0 < boot < 2**64 and 0 < revision < 2**32):
+        raise ValueError("Invalid request or motion profile")
+    frame = bytearray(FRAME_LEN)
+    struct.pack_into("<4sIBxB", frame, 0, b"MC\x02\x40", request_id, 1, percent)
+    struct.pack_into("<IQ", frame, 16, revision, boot)
+    struct.pack_into("<H", frame, 62, crc16(frame[:62]))
+    return bytes(frame)
+
+
 def parse_motion(frame: bytes) -> Optional[MotionProfile]:
     if frame[:4] != b"MS\x03\x40" or not _crc_ok(frame):
         return None
@@ -272,7 +285,7 @@ HEARTBEAT = b"\x00"
 DELTA_HEARTBEAT = b"\x03DP\x00"
 
 
-def _unpack_angle_pair(frame: bytes) -> tuple[bytes, ...]:
+def _unpack_angle_pair(frame: bytes, *, decoded_pairs: bool = False) -> tuple[bytes | AngleFrame, ...]:
     if not 86 <= len(frame) <= 114 or frame[:3] != b"DP\x01" or frame[3] != len(frame):
         return ()
     if crc16(frame[:-2]) != int.from_bytes(frame[-2:], "little"):
@@ -308,7 +321,12 @@ def _unpack_angle_pair(frame: bytes) -> tuple[bytes, ...]:
     if cursor != end:
         return ()
     samples = tuple(bytes(sample) + struct.pack("<H", crc16(sample)) for sample in (first, second))
-    return samples if all(parse_angle(sample) is not None for sample in samples) else ()
+    # Validate both samples before exposing either. The live reader can reuse
+    # the parsed frames when a delayed burst arrives instead of decoding twice.
+    angles = tuple(parse_angle(sample) for sample in samples)
+    if None in angles:
+        return ()
+    return angles if decoded_pairs else samples
 
 
 class FrameSplitter:
@@ -320,7 +338,8 @@ class FrameSplitter:
         self.angle_pair_packets = 0
         self.angle_pair_wire_bytes = 0
 
-    def feed(self, data: bytes):
+    def feed(self, data: bytes, *, decoded_pairs: bool = False):
+        """Yield raw frames, optionally returning validated DP samples as AngleFrame objects."""
         self._buffer += data
         while True:
             end = self._buffer.find(0)
@@ -340,7 +359,7 @@ class FrameSplitter:
                                            FRAME_LEN < len(frame) <= 17 * FRAME_LEN and len(frame) % FRAME_LEN == 0):
                 yield frame
             elif frame.startswith(b"DP"):
-                pair = _unpack_angle_pair(frame)
+                pair = _unpack_angle_pair(frame, decoded_pairs=decoded_pairs)
                 if pair:
                     self.angle_pair_packets += 1
                     self.angle_pair_wire_bytes += len(packet) + 1

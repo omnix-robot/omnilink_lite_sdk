@@ -34,6 +34,12 @@ extern "C" {
 #define OMNILINK_STALE_CURSOR (-6)
 #define OMNILINK_UNSUPPORTED (-7)
 #define OMNILINK_MAX_SAMPLES 128
+#define OMNILINK_MAX_DEVICES 128
+#define OMNILINK_AUTO 0
+#define OMNILINK_USB 1
+#define OMNILINK_WIFI 2
+#define OMNILINK_SERIAL_NUMBER 3
+#define OMNILINK_DEMO 4
 #define OMNILINK_DISCONNECTED 0
 #define OMNILINK_CONNECTED 1
 #define OMNILINK_RECONNECTING 2
@@ -74,6 +80,22 @@ typedef struct omnilink_feedback {
     uint64_t session_id, generation, published_at_ns;
     omnilink_arm arms[2]; /* OMNILINK_RIGHT and OMNILINK_LEFT */
 } omnilink_feedback;
+
+typedef struct omnilink_device_info {
+    uint8_t mode; /* OMNILINK_USB, OMNILINK_WIFI or OMNILINK_DEMO */
+    char port[257], serial_number[65]; /* UTF-8, empty serial number if unknown */
+} omnilink_device_info;
+
+/* J1..J7 degrees. Invalid axes are NAN. Sample and send clocks wrap at 2^32 us.
+ * As in Python JointState, device_time_us aliases the sample timestamp here.
+ * In the older omnilink_arm and omnilink_sample it means the SEND timestamp. */
+typedef struct omnilink_joint_state {
+    double angles_deg[OMNILINK_AXES];
+    uint64_t received_at_ns;
+    uint32_t sequence, snapshot_sequence, snapshot_time_us, sent_at_us;
+    uint32_t device_time_us;
+    uint8_t valid_mask;
+} omnilink_joint_state;
 
 typedef struct omnilink_sample {
     uint32_t sequence, device_time_us, snapshot_sequence, snapshot_time_us;
@@ -124,7 +146,15 @@ OMNILINK_API uint32_t OMNILINK_CALL omnilink_abi_version(void);
  * Serialize calls on each handle. Different handles may be used concurrently. */
 OMNILINK_API int32_t OMNILINK_CALL omnilink_open(uint16_t port, omnilink_client **client);
 OMNILINK_API void OMNILINK_CALL omnilink_close(omnilink_client *client);
-/* Select or release the single device owned by the service. */
+/* Discover USB candidates and the current device. Allocate OMNILINK_MAX_DEVICES
+ * entries. Only the first *count are valid. Does not open a serial port. */
+OMNILINK_API int32_t OMNILINK_CALL omnilink_discover(omnilink_client *client,
+    omnilink_device_info devices[OMNILINK_MAX_DEVICES], uint32_t *count);
+/* On a fresh handle, attach without replacing an active device. Use OMNILINK_AUTO
+ * with NULL, or USB/WIFI/SERIAL_NUMBER with an explicit UTF-8 selector.
+ * Reopen after connection loss or a device generation change. */
+OMNILINK_API int32_t OMNILINK_CALL omnilink_attach(omnilink_client *client, uint32_t selector, const char *target);
+/* Select or release the single device owned by the service. Affects other clients. */
 OMNILINK_API int32_t OMNILINK_CALL omnilink_connect_usb(omnilink_client *client, const char *port);
 OMNILINK_API int32_t OMNILINK_CALL omnilink_connect_wifi(omnilink_client *client, const char *ipv4);
 OMNILINK_API int32_t OMNILINK_CALL omnilink_disconnect_device(omnilink_client *client);
@@ -142,12 +172,45 @@ OMNILINK_API int32_t OMNILINK_CALL omnilink_serial_number(
 /* Read the service's current snapshot in one round trip. Details are present only
  * for arms with recent feedback. Arrays and masks are ordered J1 through J7. */
 OMNILINK_API int32_t OMNILINK_CALL omnilink_read_latest(omnilink_client *client, omnilink_feedback *feedback);
+/* Fresh measured angles. timeout_ms = 0..60000, 0 checks the current snapshot.
+ * A dual read requires both arms in ONE snapshot, with independent clocks.
+ * No partial writes. Missing data -> TIMEOUT, session change -> UNAVAILABLE. */
+OMNILINK_API int32_t OMNILINK_CALL omnilink_read_state(omnilink_client *client, uint32_t side,
+    uint32_t timeout_ms, omnilink_joint_state *state);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_read_states(omnilink_client *client,
+    uint32_t timeout_ms, omnilink_joint_state states[2]);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_read_joints(omnilink_client *client, uint32_t side,
+    uint32_t timeout_ms, double angles_deg[OMNILINK_AXES]);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_read_arms(omnilink_client *client,
+    uint32_t timeout_ms, double angles_deg[2][OMNILINK_AXES]);
 /* Latest controller settings and per-handle scaled J1-J7 in degrees. Dual
  * results use OMNILINK_RIGHT and OMNILINK_LEFT indices. Only updated on success.
  * Pause following before alignment. A successful alignment returns measured
  * angles and resets only the selected outputs, without changing device zero. */
 OMNILINK_API int32_t OMNILINK_CALL omnilink_get_motion_profile(omnilink_client *client,
     omnilink_motion_profile *profile);
+/* Optional initial waits (0..60000 ms). Once engaged, stale output always
+ * fails immediately. The existing get/read calls use a zero initial wait. */
+OMNILINK_API int32_t OMNILINK_CALL omnilink_wait_motion_profile(omnilink_client *client,
+    uint32_t timeout_ms, omnilink_motion_profile *profile);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_wait_scaled_joints(omnilink_client *client, uint32_t side,
+    uint32_t timeout_ms, double angles_deg[OMNILINK_AXES]);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_wait_scaled_arms(omnilink_client *client,
+    uint32_t timeout_ms, double angles_deg[2][OMNILINK_AXES]);
+/* Persist a shared rate of 10..100 percent. Read back after an unconfirmed write. */
+OMNILINK_API int32_t OMNILINK_CALL omnilink_set_fine_rate(omnilink_client *client, uint32_t percent);
+/* Return the matching write acknowledgement. Pass NULL for expected to
+ * obtain a fresh profile, or a prior profile for conflict detection. */
+OMNILINK_API int32_t OMNILINK_CALL omnilink_save_fine_rate(omnilink_client *client,
+    uint32_t percent, const omnilink_motion_profile *expected, omnilink_motion_profile *saved);
+/* Per-reader keys. Enable before first scaled read. reach_ratio > 0,
+ * target = 0 tracks the device, otherwise (0, 1]. Pass 0/1 for each key.
+ * A lost connection requires reopening. Reset only while following is paused. */
+OMNILINK_API int32_t OMNILINK_CALL omnilink_enable_fine_mode(omnilink_client *client,
+    double reach_ratio, double target);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_set_fine_pressed(omnilink_client *client, int32_t pressed);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_set_clutch_pressed(omnilink_client *client, int32_t pressed);
+OMNILINK_API int32_t OMNILINK_CALL omnilink_reset_scaled_joints(omnilink_client *client, uint32_t side);
 OMNILINK_API int32_t OMNILINK_CALL omnilink_read_scaled_joints(omnilink_client *client, uint32_t side,
     double angles_deg[OMNILINK_AXES]);
 OMNILINK_API int32_t OMNILINK_CALL omnilink_read_scaled_arms(omnilink_client *client,

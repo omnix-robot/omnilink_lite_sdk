@@ -3,11 +3,12 @@ from math import acos, copysign, degrees, dist, isfinite, radians
 from .protocol import AXES, SIDES
 
 
-# Standard DH zero and mechanical stops in omnilink_lite.urdf. The bundled
-# legacy model uses continuous joints, so it cannot supply these stops.
+# Standard DH zero and mechanical stops in omnilink_lite.urdf, except left J2,
+# which is measured on the device. The bundled legacy model uses continuous
+# joints, so it cannot supply these stops.
 _LIMITS = {
     "left": ((-158, -40, -158, -125, -159.260299005, -105, -125),
-             (158, 150, 158, 125, 156.739700995, 105, 125)),
+             (158, 215, 158, 125, 156.739700995, 105, 125)),
     "right": ((-158, -215, -158, -125, -158, -105, -125),
               (158, 40, 158, 125, 158, 105, 125)),
 }
@@ -60,10 +61,16 @@ class FineMode:
 
     def configure(self, *, target, cap_m, cap_deg):
         """Change settings on the sampling thread without moving the virtual arm."""
-        if not (0 < target <= 1 and isfinite(cap_m) and cap_m > 0 and 0 < cap_deg <= 180):
+        if not (isfinite(cap_m) and cap_m > 0 and 0 < cap_deg <= 180):
             raise ValueError("Invalid precision settings")
-        self.fine_gain = min(1.,target/self.reach_ratio)
+        self.set_target(target)
         self.cap_m, self.cap_rad = cap_m, radians(cap_deg)
+
+    def set_target(self, target):
+        """Update the gain for future increments without changing the current pose."""
+        if not 0 < target <= 1:
+            raise ValueError("Invalid precision rate")
+        self.fine_gain = min(1.,target/self.reach_ratio)
 
     def _limit_pose(self, raw, candidate, err, gain):
         actual = self._fk(raw)

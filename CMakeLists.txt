@@ -1,13 +1,35 @@
 # Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
 # SPDX-License-Identifier: BSD-3-Clause
 cmake_minimum_required(VERSION 3.16)
-project(omnilink_lite_sdk VERSION 1.0.10 LANGUAGES CXX)
+project(omnilink_lite_sdk VERSION 1.0.11 LANGUAGES CXX)
 
 if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "The OMNILINK LITE C++ SDK supports Windows and Linux")
 endif()
 
 add_subdirectory(python/native)
+
+# Local C++17 Device shares the C transport and does not require Boost or JSON.
+add_library(omnilink_device INTERFACE)
+add_library(omnilink::device ALIAS omnilink_device)
+target_compile_features(omnilink_device INTERFACE cxx_std_17)
+target_include_directories(omnilink_device INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/cpp/include")
+target_link_libraries(omnilink_device INTERFACE omnilink::c)
+
+option(OMNILINK_BUILD_CONTRACT_TESTS "Check Python/C/C++ against a simulated local collector" OFF)
+if(OMNILINK_BUILD_CONTRACT_TESTS)
+    enable_testing()
+    enable_language(C)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(omnilink-test-c tests/local/reader.c)
+    target_link_libraries(omnilink-test-c PRIVATE omnilink::c)
+    add_executable(omnilink-test-cpp tests/local/reader.cpp)
+    target_link_libraries(omnilink-test-cpp PRIVATE omnilink::device)
+    add_test(NAME local-device-contract COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/local/contract.py"
+        "$<TARGET_FILE:omnilink_c>" "$<TARGET_FILE:omnilink-test-c>" "$<TARGET_FILE:omnilink-test-cpp>")
+endif()
+
 option(OMNILINK_BUILD_CPP "Build the C++ HTTP and WebSocket SDK" ON)
 if(NOT OMNILINK_BUILD_CPP)
     return()

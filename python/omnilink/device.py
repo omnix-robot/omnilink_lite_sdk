@@ -16,6 +16,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, Iterable, List, Optional, Tuple, TypeVar
 
+from websockets.exceptions import WebSocketException
+from websockets.sync.client import connect as connect_websocket
+
 from . import protocol as p
 from . import wifi_protocol as wifi
 from . import journal, samples
@@ -192,6 +195,7 @@ class OmniLink:
         self._latest: Dict[str, ArmReading] = {}
         self._samples = samples.SampleHistory()
         self._motion = MotionTracker()
+        self._motion_reply: tuple[int, queue.Queue] | None = None
         self._history_http: http.client.HTTPConnection | None = None
         self._sample_replies = None
         self._sample_reference = object()
@@ -301,6 +305,53 @@ class OmniLink:
     def motion_snapshot(self):
         with self._lock:
             return self._motion.snapshot(time.monotonic()) if self.is_open else None
+
+    def set_fine_rate(self, percent: int, boot: int, revision: int, timeout: float = 2.5) -> p.MotionProfile:
+        """Write once against the caller's snapshot. Only the matching MS reply confirms a save."""
+        self._raise_if_failed()
+        request_id = secrets.randbelow(0xFFFFFFFF) + 1
+        packet = p.fine_rate_command(request_id, percent, boot, revision)
+        current = self.motion_snapshot()
+        if current is None or (int(current["boot"]), current["revision"]) != (boot, revision):
+            raise RuntimeError("设备速率或连接已变化，请重新读取设置")
+        if isinstance(self._io, _WifiTransport):
+            # Feedback continues over UDP. Use the controller's existing workbench control channel.
+            host = f"{self._io.address}:9001"
+            try:
+                with connect_websocket(f"ws://{host}/ws/workbench", origin=f"http://{host}",
+                                       open_timeout=timeout, close_timeout=.2, compression=None, proxy=None) as ws:
+                    ws.send(packet)
+                    reply = ws.recv(timeout=timeout)
+            except (OSError, WebSocketException) as exc:
+                raise TimeoutError("设备未确认精细速率，请读取设备状态") from exc
+        else:
+            replies = queue.Queue(maxsize=1)
+            with self._lock:
+                if self._motion_reply is not None:
+                    raise RuntimeError("精细速率正在保存")
+                self._motion_reply = request_id, replies
+            try:
+                self._write(p.frame_wire(packet))
+                reply = replies.get(timeout=timeout)
+            except queue.Empty:
+                self._raise_if_failed()
+                raise TimeoutError("设备未确认精细速率，请读取设备状态") from None
+            finally:
+                with self._lock:
+                    self._motion_reply = None
+        profile = p.parse_motion(reply) if isinstance(reply, bytes) else None
+        if profile is None or int.from_bytes(reply[4:8], "little") != request_id:
+            raise TimeoutError("设备未确认精细速率，请读取设备状态")
+        with self._lock:
+            if self._samples.boot != boot or profile.boot != boot:
+                raise ConnectionError("设备连接已变更，请重新读取设置")
+            if isinstance(self._io, _WifiTransport):
+                self._motion.update(profile, time.monotonic())
+        if reply[9] == 2:
+            raise RuntimeError("设备设置已变化，请核对精细速率后重试")
+        if reply[9] or profile.fine != percent:
+            raise RuntimeError("设备未能保存精细速率")
+        return profile
 
     def _recent_feedback_delays(self):
         with self._lock:
@@ -703,7 +754,7 @@ class OmniLink:
                 if isinstance(self._io, _WifiTransport) and self._io.boot != self._samples.boot:
                     self._observe_boot(True, self._io.boot)
                 before = self._splitter.angle_pair_packets
-                for frame in self._splitter.feed(data):
+                for frame in self._splitter.feed(data, decoded_pairs=True):
                     self._dispatch(frame)
                 if self._splitter.angle_pair_packets != before:
                     with self._lock:
@@ -724,8 +775,8 @@ class OmniLink:
                 self._supports_app_ota = self._supports_host_clock = self._peer_supports_pairs = False
                 self._sample_reference = object()
 
-    def _dispatch(self, frame: bytes) -> None:
-        if frame[:4] == b"HR\x01\x40":
+    def _dispatch(self, frame: bytes | p.AngleFrame) -> None:
+        if isinstance(frame, bytes) and frame[:4] == b"HR\x01\x40":
             with self._lock:
                 pending = self._sample_replies
             if pending is not None and int.from_bytes(frame[4:8], "little") == pending[0]:
@@ -734,7 +785,7 @@ class OmniLink:
                 except queue.Full:
                     pass
             return
-        angle = p.parse_angle(frame)
+        angle = frame if isinstance(frame, p.AngleFrame) else p.parse_angle(frame)
         if angle is not None:
             if self._samples.supported is None:
                 # A port opened between periodic IDs can still have unlabelled USB data queued.
@@ -770,6 +821,9 @@ class OmniLink:
             with self._lock:
                 if profile.boot == self._samples.boot:
                     self._motion.update(profile, time.monotonic())
+                pending = self._motion_reply
+                if pending and int.from_bytes(frame[4:8], "little") == pending[0] and pending[1].empty():
+                    pending[1].put_nowait(frame)
             return
         status = p.parse_zero_status(frame)
         if status is not None:

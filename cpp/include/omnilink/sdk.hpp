@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
-#include <array>
-#include <cstdint>
+// For local measured snapshots and per-reader keys see <omnilink/device.hpp>.
+#include "types.hpp"
 #include <memory>
 #include <optional>
 #include <string>
@@ -11,13 +11,6 @@
 #include <nlohmann/json.hpp>
 
 namespace omnilink {
-
-enum class Side { left, right };
-inline constexpr std::uint8_t all_axes_mask = 0x7f;
-using JointAngles = std::array<double, 7>;
-struct ArmAngles {
-    JointAngles right, left;
-};
 
 // One instance per calling thread. The serial port belongs to omnilink-service.
 class Client {
@@ -31,6 +24,7 @@ public:
     nlohmann::json read_feedback();
     // Controller settings include scale, fine, clutch_mask and clutch_held.
     nlohmann::json motion_profile();
+    nlohmann::json set_fine_rate(int percent);
     // J1–J7 in degrees, anchored independently per client. Throws on stale data.
     JointAngles read_scaled_joints(Side side = Side::right);
     ArmAngles read_scaled_arms();
@@ -41,12 +35,15 @@ public:
     JointAngles smooth_align_to_real(Side side = Side::right);
     ArmAngles smooth_align_arms_to_real();
     nlohmann::json status() const;
+    nlohmann::json device_info() const;
     // Returns std::nullopt until the connected device has reported its identifier.
     std::optional<std::string> serial_number() const;
     nlohmann::json errors() const;
     nlohmann::json ports() const;
     nlohmann::json connect_device(const std::string& port) const;
     nlohmann::json connect_wifi(const std::string& address) const;
+    // Explicit service-wide disconnect. Destroying this client only releases its streams.
+    nlohmann::json disconnect_device() const;
     nlohmann::json wifi_status() const;
     nlohmann::json configure_wifi(const std::string& ssid, const std::string& password = "") const;
     nlohmann::json query_zero(Side side) const;
