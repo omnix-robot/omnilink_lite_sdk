@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
-#include "types.hpp"
+#include <array>
+#include <cstdint>
+#include <nlohmann/json.hpp>
 #include <omnilink/sdk.h>
 
 #include <algorithm>
@@ -14,7 +16,16 @@
 
 namespace omnilink {
 
-// Local binary API. In contrast to scaled output, measured axes can be invalid.
+enum class Side { right = OMNILINK_RIGHT, left = OMNILINK_LEFT };
+inline constexpr std::uint8_t all_axes_mask = 0x7f;
+using JointAngles = std::array<double, 7>;
+struct ArmAngles {
+    JointAngles right, left;
+};
+
+inline constexpr std::uint16_t default_service_port = 8790;
+
+// Invalid axes in measured output are empty optionals.
 using MeasuredAngles = std::array<std::optional<double>, OMNILINK_AXES>;
 struct JointState {
     MeasuredAngles angles_deg;
@@ -33,39 +44,61 @@ struct SamplePage {
 
 class DeviceError : public std::runtime_error {
 public:
-    explicit DeviceError(int status)
-        : std::runtime_error("OmniLink device request failed (" + std::to_string(status) + ")"),
-          code(status) {}
+    explicit DeviceError(int status, const std::string& detail = {})
+        : std::runtime_error(detail.empty() ? "OmniLink device request failed (" + std::to_string(status) + ")"
+                                            : detail), code(status) {}
     int code;
 };
 struct TimeoutError : DeviceError { TimeoutError() : DeviceError(OMNILINK_TIMEOUT) {} };
-struct ConnectionError : DeviceError { explicit ConnectionError(int status) : DeviceError(status) {} };
+struct ConnectionError : DeviceError {
+    explicit ConnectionError(int status, const std::string& detail = {}) : DeviceError(status, detail) {}
+};
 
 // One reader per instance. All timeouts are milliseconds, excluding transport overhead.
 // The local SDK service must already be running. close() releases this reader only.
 class Device {
 public:
-    static Device open(std::uint16_t port = OMNILINK_DEFAULT_PORT) {
+    // All factories take the HTTP port. Resolve the matching local binary listener once.
+    static Device open(std::uint16_t port = default_service_port) {
         return Device(port, OMNILINK_AUTO, nullptr);
     }
-    static Device open_usb(const std::string& name, std::uint16_t port = OMNILINK_DEFAULT_PORT) {
+    static Device open_usb(const std::string& name, std::uint16_t port = default_service_port) {
         return selected(port, OMNILINK_USB, name);
     }
-    static Device open_wifi(const std::string& address, std::uint16_t port = OMNILINK_DEFAULT_PORT) {
+    static Device open_wifi(const std::string& address, std::uint16_t port = default_service_port) {
         return selected(port, OMNILINK_WIFI, address);
     }
-    static Device open_serial(const std::string& sn, std::uint16_t port = OMNILINK_DEFAULT_PORT) {
+    static Device open_serial(const std::string& sn, std::uint16_t port = default_service_port) {
         return selected(port, OMNILINK_SERIAL_NUMBER, sn);
     }
-    static std::vector<omnilink_device_info> discover(std::uint16_t port = OMNILINK_DEFAULT_PORT) {
-        auto client = allocate(port);
-        std::vector<omnilink_device_info> devices(OMNILINK_MAX_DEVICES);
-        std::uint32_t count;
-        check(omnilink_discover(client.get(), devices.data(), &count));
-        devices.resize(count);
-        return devices;
-    }
-    void close() noexcept { handle_.reset(); }
+    static std::vector<omnilink_device_info> discover(std::uint16_t port = default_service_port);
+    ~Device();
+    Device(Device&&) noexcept;
+    Device& operator=(Device&&) noexcept;
+    Device(const Device&) = delete;
+    Device& operator=(const Device&) = delete;
+    void close() noexcept;
+
+    // A queued WebSocket message may be older than the current snapshot.
+    nlohmann::json read_feedback();
+    nlohmann::json status() const;
+    nlohmann::json device_info() const;
+    nlohmann::json errors(int limit = 200) const;
+    nlohmann::json ports() const;
+
+    // Explicit service-wide changes. Unlike open_usb/open_wifi these can replace
+    // the device used by other readers. Reopen readers after a switch.
+    nlohmann::json connect_device(const std::string& name);
+    nlohmann::json connect_wifi(const std::string& address);
+    nlohmann::json disconnect_device();
+    nlohmann::json wifi_status() const;
+    nlohmann::json configure_wifi(const std::string& ssid, const std::string& password = "") const;
+    nlohmann::json query_zero(Side side) const;
+    nlohmann::json zero(Side side, std::uint8_t mask = all_axes_mask) const;
+    nlohmann::json restore_zero(Side side, std::uint8_t mask = all_axes_mask) const;
+    nlohmann::json undo_zero(Side side, std::uint8_t mask, const std::string& token) const;
+    nlohmann::json cartesian_pose(Side side) const;
+    nlohmann::json cartesian_pose(Side side, const JointAngles& angles_deg) const;
 
     omnilink_feedback read_latest() {
         omnilink_feedback result;
@@ -150,6 +183,9 @@ public:
 
 private:
     using Handle = std::unique_ptr<omnilink_client, decltype(&omnilink_close)>;
+    struct Transport;
+    std::unique_ptr<Transport> transport_;
+    Transport& transport() const;
     Handle handle_;
     static void check(int rc) {
         if (rc == OMNILINK_OK) return;
@@ -163,9 +199,7 @@ private:
         check(omnilink_open(port, &raw));
         return Handle(raw, omnilink_close);
     }
-    Device(std::uint16_t port, unsigned kind, const char* target) : handle_(allocate(port)) {
-        check(omnilink_attach(handle(), kind, target));
-    }
+    Device(std::uint16_t port, unsigned kind, const char* target);
     static Device selected(std::uint16_t port, unsigned kind, const std::string& name) {
         if (name.find(char(0)) != std::string::npos) throw std::invalid_argument("Embedded NUL");
         return Device(port, kind, name.c_str());

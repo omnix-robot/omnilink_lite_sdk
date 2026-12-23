@@ -22,7 +22,7 @@ OmniLink Lite 提供公开的 USB 串口协议。官方 SDK 是协议的参考�
 | --- | --- | --- | --- |
 | [**Python**](python/) | `Device.open()` 本机采集，`Client(url)` 连接设备服务 | Windows x64 离线包使用 Python 3.12 | Windows USB 已实测，macOS 可用远程客户端 |
 | [**C**](python/native/) | `omnilink::c` | C11、CMake 3.16+、Python 3（构建时） | Windows · Linux |
-| [**C++**](cpp/) | `omnilink::device`、`omnilink::sdk` | C++17、CMake 3.16+ | Windows · Linux |
+| [**C++**](cpp/) | `omnilink::device` | C++17、CMake 3.16+ | Windows · Linux |
 
 ## 快速上手
 
@@ -206,33 +206,29 @@ int main(void)
 
 ## C++ 集成
 
-本机实测角、双臂快照、精细键和离合可使用 [C++17 Device](cpp/include/omnilink/device.hpp)，应用链接 `omnilink::device`。在根目录配置 `-DOMNILINK_BUILD_CPP=OFF` 可仅构建本机接口，免去 Boost 和 JSON 依赖。需先启动本机 SDK 服务。见 [Python、C、C++ 接口对照和时间语义](docs/api-parity.zh-CN.md)。
+本机连接、实测角、缩放、按键、推送和设备管理统一使用 [omnilink::Device](cpp/include/omnilink/device.hpp)。从仓库根目录构建，使用 C++17、CMake 3.16+、Python 3、Boost 1.74+ 和 nlohmann/json 3.10+。应用链接 `omnilink::device`，运行时需能找到 C 动态库。
+
+先启动匹配版本的本机 SDK 服务。`Device::open()`、`open_usb()`、`open_wifi()`、`open_serial()` 和 `discover()` 的可选端口均为 **HTTP 端口**，默认 8790。SDK 向该服务查询配套的二进制端口。
 
 ```cpp
 #include <omnilink/device.hpp>
-// 在函数内使用
-auto arm = omnilink::Device::open();
-auto states = arm.read_states();
-auto j1 = states.right.angles_deg[0];  // std::optional<double>
+
+int main() {
+    auto arm = omnilink::Device::open();
+    auto states = arm.read_states();
+    auto j1 = states.right.angles_deg[0];  // std::optional<double>
+    auto info = arm.device_info();
+    return j1 && info.contains("serial_number") ? 0 : 1;
+}
 ```
 
-原有 HTTP 和 WebSocket 客户端 `omnilink::Client` 依赖 C++17、CMake 3.16+、Boost 1.74+ 和 nlohmann/json 3.10+。应用链接 `omnilink::sdk`。
-
-```cpp
-#include <omnilink/sdk.hpp>
-
-omnilink::Client device("127.0.0.1", "8790");
-auto frame = device.read_feedback();
-auto angles = frame.at("arms").at("right").at("angles");
-```
-
-`read_feedback()` 等待下一次服务快照。C++ 客户端使用本地 HTTP 和 WebSocket 连接。设备通过 USB 连接时，可以调用 `configure_wifi(ssid, password)` 和 `wifi_status()` 配网并读取状态。调用 `serial_number()` 读取设备 SN，当前没有可用 SN 时返回 `std::nullopt`。 [C++ 公共头文件](cpp/include/omnilink/sdk.hpp)
+`read_latest()` 查询当前二进制快照，`wait_next()` 等待更新或状态变化，`read_feedback()` 取出一条 WebSocket 队列中的 JSON 推送。同一对象也可调用 `status()`、`errors()`、`wifi_status()`、`configure_wifi()` 和 `cartesian_pose()`。见[三种语言的接口、时间和异常对照](docs/api-parity.zh-CN.md)。
 
 ## 数据与零位
 
 | 字段 | 含义 |
 | --- | --- |
-| `angles_deg()` / `angles` | 每臂依序返回 J1–J7。设备输出零位校正后的连续角度，可跨过 ±180°，分辨率为 0.01°。无效轴在 Python 为 `None`，在 C++ JSON 中为 `null` |
+| `angles_deg()` / `angles` | 每臂依序返回 J1–J7。设备输出零位校正后的连续角度，可跨过 ±180°，分辨率为 0.01°。无效轴在 Python 为 `None`，C++ 实测接口为 `std::nullopt`，JSON 中为 `null` |
 | `raw16` | 固件上传的 7 个原始编码器值 |
 | `valid_mask` | bit 0–6 分别表示 J1–J7 是否有效 |
 | `usb_sequence` | 每侧独立的 USB 帧序号，跳号统计可从设备对象读取 |

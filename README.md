@@ -21,7 +21,7 @@ OmniLink Lite publishes its USB serial protocol. The official SDK is a reference
 | --- | --- | --- | --- |
 | [**Python**](python/) | `import omnilink` | Python 3.10+ | Windows · Linux · macOS |
 | [**C**](python/native/) | `omnilink::c` | C11, CMake 3.16+ | Windows · Linux |
-| [**C++**](cpp/) | `omnilink::device`, `omnilink::sdk` | C++17, CMake 3.16+ | Windows · Linux |
+| [**C++**](cpp/) | `omnilink::device` | C++17, CMake 3.16+ | Windows · Linux |
 
 ## Quick start
 
@@ -64,7 +64,7 @@ Recording clients can retrieve ordered samples over a shared, persistent HTTP re
 
 Use `device.read_scaled_joints("right")` to feed J1–J7 in degrees to a custom IK adapter. Keep `read_joints()` for measured angles and `read_samples()` for recording. With compatible firmware and collector, `device.motion_profile(timeout=2.5)` returns the settings from the controller or `None` if unavailable.
 
-Use `saved = device.set_fine_rate(30)` once to persist a 30% precision rate over USB or Wi-Fi. Both arms share this setting with Studio and the chest display. The integer range is 10–100 and the default is 30. The returned `saved.fine` is the confirmed percentage. Changes apply to subsequent increments. For interactive editing, pass `expected=profile` from the start of the edit. On a conflict or timeout, read the current setting before deciding whether to try again. Update and restart the collector when upgrading the SDK. C++ uses `client.set_fine_rate(30)` and C uses `omnilink_set_fine_rate(client, 30)`.
+Use `saved = device.set_fine_rate(30)` once to persist a 30% precision rate over USB or Wi-Fi. Both arms share this setting with Studio and the chest display. The integer range is 10–100 and the default is 30. The returned `saved.fine` is the confirmed percentage. Changes apply to subsequent increments. For interactive editing, pass `expected=profile` from the start of the edit. On a conflict or timeout, read the current setting before deciding whether to try again. Update and restart the collector when upgrading the SDK. C++ uses `device.set_fine_rate(30)` and C uses `omnilink_set_fine_rate(client, 30)`.
 
 Each reader starts at the measured pose. Moving from 60° to 70° at 0.30× yields 63°. Selecting 1× keeps that output, then moving to 75° yields 68°. This scales joint motion. Tool displacement depends on the kinematics. Stop following on invalid or stale feedback. Reopen the handle after a device session change.
 
@@ -74,7 +74,7 @@ For smooth alignment, call `device.smooth_align_to_real("right")` or `device.smo
 
 The synchronized quintic correction follows the shortest angular path and preserves continuous angles across ±180°. Its nominal limits are 60°/s and 180°/s². Leader motion still contributes to the output. Enforce joint, speed and acceleration limits on the follower.
 
-C++ provides the same methods on `omnilink::Client`, with `omnilink::Side::right` or `left` for a single arm. C uses the `omnilink_` prefix, including `omnilink_smooth_align_to_real` and `omnilink_smooth_align_arms_to_real`. Query the profile with `omnilink_get_motion_profile`. Update and restart the collector before using these methods.
+C++ provides the same methods on `omnilink::Device`, with `omnilink::Side::right` or `left` for a single arm. C uses the `omnilink_` prefix, including `omnilink_smooth_align_to_real` and `omnilink_smooth_align_arms_to_real`. Query the profile with `omnilink_get_motion_profile`. Update and restart the collector before using these methods.
 
 ## C API
 
@@ -97,35 +97,29 @@ For trajectory recording, zero-initialize an `omnilink_sample_cursor` for each a
 
 ## C++ integration
 
-For local measured angles, dual-arm snapshots and momentary controls use [Device](cpp/include/omnilink/device.hpp) with `omnilink::device`. Start the matching local service first. Configure the root build with `-DOMNILINK_BUILD_CPP=OFF` to use this C++17 API without Boost or JSON. See the [Python, C and C++ API comparison (Chinese)](docs/api-parity.zh-CN.md).
+Use [omnilink::Device](cpp/include/omnilink/device.hpp) for measured angles, scaled output, momentary controls, streaming and device management. Build the repository root with C++17, CMake 3.16+, Python 3, Boost 1.74+ and nlohmann/json 3.10+. Link `omnilink::device` and make the C shared library available at runtime.
+
+Start the matching local service first. The optional port on `Device::open()`, `open_usb()`, `open_wifi()`, `open_serial()` and `discover()` is the **HTTP port** (default 8790). The device obtains the associated binary port from that service.
 
 ```cpp
 #include <omnilink/device.hpp>
-// Inside a function
-auto arm = omnilink::Device::open();
-auto states = arm.read_states();
-auto j1 = states.right.angles_deg[0];  // std::optional<double>
+
+int main() {
+    auto arm = omnilink::Device::open();
+    auto states = arm.read_states();
+    auto j1 = states.right.angles_deg[0];  // std::optional<double>
+    auto info = arm.device_info();
+    return j1 && info.contains("serial_number") ? 0 : 1;
+}
 ```
 
-The existing HTTP and WebSocket `omnilink::Client` requires C++17, CMake 3.16+, Boost 1.74+ and nlohmann/json 3.10+. Link to `omnilink::sdk`.
-
-Call `Client::serial_number()` to read the connected device's serial number. It returns `std::nullopt` when the serial number is currently unavailable.
-
-```cpp
-#include <omnilink/sdk.hpp>
-
-omnilink::Client device("127.0.0.1", "8790");
-auto frame = device.read_feedback();
-auto angles = frame.at("arms").at("right").at("angles");
-```
-
-`read_feedback()` waits for a service snapshot. The native client uses local HTTP and WebSocket connections. [Public C++ header](cpp/include/omnilink/sdk.hpp)
+`read_latest()` queries the current binary snapshot. `wait_next()` waits for an update or state change. `read_feedback()` consumes a JSON push from the WebSocket queue. Use the same object for `status()`, `errors()`, `wifi_status()`, `configure_wifi()` and `cartesian_pose()`. [Python, C and C++ API comparison (Chinese)](docs/api-parity.zh-CN.md)
 
 ## Data and zero position
 
 | Field | Meaning |
 | --- | --- |
-| `angles_deg()` | J1–J7 for each arm, in order. Zero-corrected continuous angles can cross ±180° and have 0.01° resolution. Invalid axes are `None` in Python and `null` in C++ JSON |
+| `angles_deg()` | J1–J7 for each arm, in order. Zero-corrected continuous angles can cross ±180° and have 0.01° resolution. Invalid axes are `None` in Python, `std::nullopt` for C++ measured angles and `null` in JSON |
 | `raw16` | The seven raw encoder values sent by the firmware |
 | `valid_mask` | Bits 0–6 indicate whether J1–J7 are valid |
 | `usb_sequence` | Per-side USB frame counter. Dropped-frame counts are available from the device object |
@@ -157,7 +151,7 @@ The zero position is stored on the device. By default all seven axes of the side
 | `ENCODER_NACK` | Encoder did not respond |
 | `ENCODER_INVALID` | Invalid data |
 
-Each axis reports at most one error code per frame, with priority in the order of the table. Bits 0–6 of `axis_mask` correspond to J1–J7. [Python error codes](python/omnilink/errors.py) · [C++ error codes](cpp/include/omnilink/sdk.hpp)
+Each axis reports at most one error code per frame, with priority in the order of the table. Bits 0–6 of `axis_mask` correspond to J1–J7. [Python error codes](python/omnilink/errors.py)
 
 ## LeRobot example
 

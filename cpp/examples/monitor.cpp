@@ -1,6 +1,6 @@
 // Copyright 2026 OmniX Robotics
 // SPDX-License-Identifier: BSD-3-Clause
-#include <omnilink/sdk.hpp>
+#include <omnilink/device.hpp>
 
 #include <chrono>
 #include <iostream>
@@ -8,7 +8,10 @@
 int main(int argc, char* argv[]) {
     using namespace std::chrono_literals;
     try {
-        omnilink::Client device(argc > 1 ? argv[1] : "127.0.0.1", argc > 2 ? argv[2] : "8790");
+        const auto port = argc > 1 ? std::stoi(argv[1]) : omnilink::default_service_port;
+        if (argc > 2 || port <= 0 || port > 65535)
+            throw std::invalid_argument("Usage: omnilink-monitor-cpp [local-http-port]");
+        auto device = omnilink::Device::open(static_cast<std::uint16_t>(port));
         auto next_display = std::chrono::steady_clock::now();
         for (;;) {
             const auto sample = device.read_feedback();

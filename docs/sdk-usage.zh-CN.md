@@ -97,7 +97,7 @@ else:
 
 离合动作或相邻平滑读取的采样时间差超过 200 ms 会终止这次校正。松开并执行普通缩放读取后才能再次启动。缺轴、反馈过期、零位变化或重连时报错，先暂停跟随并核对姿态。平滑读取不能代替中断后的重新接合。
 
-| 操作 | C++ 的 `omnilink::Client` | C |
+| 操作 | C++ 的 `omnilink::Device` | C |
 | --- | --- | --- |
 | 读取单臂 | `read_scaled_joints(Side::right)` | `omnilink_read_scaled_joints(client, OMNILINK_RIGHT, q)` |
 | 对齐单臂 | `align_to_real(Side::right)` | `omnilink_align_to_real(client, OMNILINK_RIGHT, q)` |
@@ -108,7 +108,7 @@ else:
 | 倍率和离合 | `motion_profile()` | `omnilink_get_motion_profile(client, &profile)` |
 | 保存双臂精细速率 | `set_fine_rate(30)` | `omnilink_set_fine_rate(client, 30)` |
 
-C 使用 `double q[7]`、`double arms[2][7]` 和 `omnilink_motion_profile profile`，右臂索引 0，左臂索引 1。仅在返回 `OMNILINK_OK` 时使用结果。C++ 双臂结果有 `.right` 和 `.left`，失败时抛出异常。两者都请求当前采集快照，缺少新鲜数据时立即报错。原始反馈和历史采样仍为实测值。更新 SDK 后重启采集服务。
+C 使用 `double q[7]`、`double arms[2][7]` 和 `omnilink_motion_profile profile`，右臂索引 0，左臂索引 1。仅在返回 `OMNILINK_OK` 时使用结果。C++ 双臂结果有 `.right` 和 `.left`，失败时抛出异常。C++ 首次缩放读取默认最多等待 5 秒，C 的 `omnilink_read_scaled_*` 立即查询，`omnilink_wait_scaled_*` 可指定首次等待毫秒数。接合后两者在缺少新鲜数据时都会立即报错。原始反馈和历史采样仍为实测值。更新 SDK 后重启采集服务。
 
 ### 双臂离合
 

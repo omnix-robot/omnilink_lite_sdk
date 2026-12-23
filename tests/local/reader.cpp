@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <utility>
 
 using namespace omnilink;
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "C++ line " << __LINE__ << ": " #expr << std::endl; std::exit(1); } } while (0)
@@ -19,8 +20,34 @@ template<class Error, class F> void rejects(F f) {
 }
 
 int main(int argc, char** argv) {
-    CHECK(argc == 2);
+    CHECK(argc == 2 || argc == 3);
     const auto port = static_cast<std::uint16_t>(std::atoi(argv[1]));
+    if (argc == 3) {
+        CHECK(std::string(argv[2]) == "--demo");
+        auto reader = Device::open(port);
+        CHECK(reader.status().at("mode") == "demo");
+        CHECK(reader.ports().at(0) == "DEMO");
+        CHECK(reader.connect_device("DEMO").at("state") == "connected");
+        rejects<ConnectionError>([&]{ reader.status(); });
+        reader = Device::open(port);
+        CHECK(reader.device_info().at("serial_number").is_null());
+        CHECK(reader.read_feedback().at("arms").at("left").at("angles").size() == 7);
+        CHECK(reader.read_states().right.valid_mask == 127);
+        CHECK(reader.wait_next(500).has_value());
+        CHECK(reader.errors(1).is_array());
+        CHECK(reader.query_zero(Side::right).contains("active_mask"));
+        CHECK(reader.cartesian_pose(Side::right, JointAngles{}).at("position_m").size() == 3);
+        CHECK(reader.cartesian_pose(Side::left).at("orientation_xyzw").size() == 4);
+        rejects<std::invalid_argument>([&]{ reader.errors(0); });
+        rejects<std::invalid_argument>([&]{ reader.query_zero(static_cast<Side>(42)); });
+        auto moved = std::move(reader);
+        rejects<ConnectionError>([&]{ reader.status(); });
+        CHECK(moved.read_feedback().at("state") == "connected");
+        CHECK(moved.disconnect_device().at("state") == "disconnected");
+        rejects<ConnectionError>([&]{ moved.read_latest(); });
+        rejects<ConnectionError>([&]{ moved.status(); });
+        return 0;
+    }
     auto devices = Device::discover(port);
     CHECK(devices.size() == 1 && std::string(devices[0].port) == "FAKE");
     rejects<ConnectionError>([&]{ Device::open_usb("OTHER", port); });
@@ -40,7 +67,8 @@ int main(int argc, char** argv) {
     rejects<std::invalid_argument>([&]{ reader.read_state(static_cast<Side>(5)); });
     rejects<TimeoutError>([&]{ reader.read_scaled_arms(5); });
     step("missing");
-    CHECK(!reader.wait_next(0)->arms[OMNILINK_LEFT].present);
+    const auto update = reader.wait_next(0);
+    CHECK(update && !update->arms[OMNILINK_LEFT].present);
     rejects<TimeoutError>([&]{ reader.read_arms(5); });
     rejects<std::invalid_argument>([&]{ reader.set_fine_pressed(true); });
     reader.enable_fine_mode();

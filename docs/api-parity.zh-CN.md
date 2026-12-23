@@ -1,12 +1,12 @@
 # OmniLink Lite 1.0.11 本机接口对照
 
-本页对照 [Python Device](../python/omnilink/public_device.py)、[C SDK](../python/native/include/omnilink/sdk.h) 和 [C++17 Device](../cpp/include/omnilink/device.hpp)。Python 的缩放和按键方法继承自 [Client](../python/omnilink/client.py)。现有 [C++ Client](../cpp/include/omnilink/sdk.hpp) 继续使用 HTTP 和 WebSocket。
+本页对照 [Python Device](../python/omnilink/public_device.py)、[C SDK](../python/native/include/omnilink/sdk.h) 和 [C++17 Device](../cpp/include/omnilink/device.hpp)。Python 的缩放和按键方法继承自 [Client](../python/omnilink/client.py)。C++ 只提供一个设备类 `omnilink::Device`。
 
 ## 连接和生命周期
 
 Python `Device.open()` 会查找或启动采集进程。C 和 C++ 需要先启动匹配版本的本机服务，例如 `python -m omnilink.service.cli`。升级后关闭旧的采集进程再启动。二进制端口默认 8791，HTTP 端口默认 8790。自定义端口时可在启动服务时指定 `--feedback-port`。
 
-C 先用 `omnilink_open(OMNILINK_DEFAULT_PORT, &h)` 分配句柄，随后调用下表的函数。只分配句柄不会选择设备。C++ 使用 `#include <omnilink/device.hpp>`，链接 `omnilink::device`，可在下表各静态方法的最后一个参数指定二进制端口。Windows 需让运行程序可找到 C 动态库。
+C 先用 `omnilink_open(OMNILINK_DEFAULT_PORT, &h)` 分配句柄，随后调用下表的函数。只分配句柄不会选择设备。C++ 使用 `#include <omnilink/device.hpp>`，链接 `omnilink::device`，各静态方法的可选端口为本机服务的 HTTP 端口，默认 8790。服务通过 `/api/feedback` 告知 SDK 二进制端口。C 的 `omnilink_open` 仍直接传二进制端口。Windows 需让运行程序可找到 C 动态库。
 
 | 用途 | Python | C | C++ |
 | --- | --- | --- | --- |
@@ -18,7 +18,7 @@ C 先用 `omnilink_open(OMNILINK_DEFAULT_PORT, &h)` 分配句柄，随后调用�
 | 释放当前读者 | `close()` 或退出 `with` | `omnilink_close(h)` | `close()` 或析构 |
 
 - 指定设备与正在采集的设备不匹配时，上表的打开操作失败。序列号匹配忽略大小写。枚举不会扫描局域网。C 的 `devices` 需容纳 `OMNILINK_MAX_DEVICES` 项，最多 128 项，序列号未知时是空字符串。
-- 服务级操作会影响其他读者。Python 和 C++ 的 `Client` 方法 `connect_device`、`connect_wifi`、`disconnect_device` 对应 C 的 `omnilink_connect_usb`、`omnilink_connect_wifi`、`omnilink_disconnect_device`。需要切换设备时先暂停跟随，切换后重新打开读者。C 建议使用单独的未绑定句柄执行这些操作。
+- 服务级操作会影响其他读者。Python 和 C++ 的 `Device` 方法 `connect_device`、`connect_wifi`、`disconnect_device` 对应 C 的 `omnilink_connect_usb`、`omnilink_connect_wifi`、`omnilink_disconnect_device`。需要切换设备时先暂停跟随。C++ 切换或断开成功后会关闭当前对象，切换后重新打开读者。C 建议使用单独的未绑定句柄执行这些操作。
 - 同一 C 或 C++ 句柄的调用应串行执行。C 新增接口沿用 ABI 1，保留旧结构体布局和原有指令。新功能要求更新服务和动态库。
 
 ## 实测反馈
@@ -38,7 +38,7 @@ C 先用 `omnilink_open(OMNILINK_DEFAULT_PORT, &h)` 分配句柄，随后调用�
 - 实测角按 J1 到 J7 排列，单位为度，支持跨 ±180° 的连续角。无效轴为 Python `None`、C `NAN`、C++ `std::nullopt`。状态的 `valid_mask` 位 0 是 J1，全有效为 `0x7f`。重复调用可以读到同一帧。双臂要求同一份快照里两侧反馈均不超过 200 ms，各臂的采样时间和序号独立。双臂结果用 Python 字典键、C 数组下标右 0 左 1、C++ 的 `.right` 和 `.left` 访问。
 - 状态中的 `sequence` 是该侧的角度帧序号，`snapshot_sequence` 是采样轮次。`snapshot_time_us` 为设备采样时刻，`sent_at_us` 为发送时刻。两者均为 32 位微秒，约 71.6 分钟回绕一次。同一时钟的差值按无符号 32 位取模，不跨重启计算。**兼容字段** `JointState.device_time_us` 和 `omnilink_joint_state.device_time_us` 保留采样时刻，底层 `AngleFrame`、`omnilink_arm` 和历史样本里的 `device_time_us` 则为发送时刻。
 - `received_at_ns` 是本机单调时钟的收帧时刻。Python 用 `time.perf_counter_ns()`，C 和 C++ 用 `omnilink_monotonic_ns()`，减去收帧时刻再除以 1e6 可得帧龄毫秒数。设备时间和主机时间不能直接相减。
-- 快照允许单侧缺失、断开及重连状态。Python 缺侧为 `None`，C 和 C++ 快照按 `OMNILINK_RIGHT` 和 `OMNILINK_LEFT` 索引，缺侧时 `present == 0`。C++ 的 `Side` 枚举用于方法参数，不能转整数作数组下标。快照和历史的 `angle_cdeg` 单位为 0.01°，必须结合掩码使用。C++ `Client::read_feedback()` 读取推送流，可能有排队帧，不能替代当前快照或按更新等待。
+- 快照允许单侧缺失、断开及重连状态。Python 缺侧为 `None`，C 和 C++ 快照按 `OMNILINK_RIGHT` 和 `OMNILINK_LEFT` 索引，缺侧时 `present == 0`。C++ 的 `Side` 枚举值与上述下标一致。快照和历史的 `angle_cdeg` 单位为 0.01°，必须结合掩码使用。C++ `Device::read_feedback()` 读取推送流，可能有排队帧，不能替代当前快照或按更新等待。
 - 历史每页最多 128 条。Python 用返回的 `generation` 和 `next_after` 续读，C 每侧用一个零初始化游标，C++ 把 `page.next` 传给下一次调用。检查 `missing`。游标失效后重新开始记录段，历史数据仅供回放和记录。
 
 ## 精细速率、按键和对齐
@@ -74,16 +74,28 @@ C 先用 `omnilink_open(OMNILINK_DEFAULT_PORT, &h)` 分配句柄，随后调用�
 | 设备会话变化或请求被拒绝 | `ConnectionError` 或其子类 | `OMNILINK_UNAVAILABLE` 或 `OMNILINK_DEVICE_REJECTED` | `omnilink::ConnectionError` |
 | 历史游标过期 | `ServiceError`，HTTP 409 | `OMNILINK_STALE_CURSOR` | `omnilink::DeviceError`，检查 `code` |
 
-C 只有返回 `OMNILINK_OK` 才能使用输出。出错后停止跟随，避免复用旧目标。按键模式已接合时重复启用会被拒绝，Python 抛 `RuntimeError`。Python 通过 HTTP 写入超时也可能收到 `ServiceError`。原 C++ `Client` 仍使用原有网络和运行时异常。
+C 只有返回 `OMNILINK_OK` 才能使用输出。出错后停止跟随，避免复用旧目标。按键模式已接合时重复启用会被拒绝，Python 抛 `RuntimeError`。Python 通过 HTTP 写入超时也可能收到 `ServiceError`。C++ 本机服务连接失败会抛出 `omnilink::ConnectionError`，传输超时会抛出 `omnilink::TimeoutError`。
 
-完整设备信息和服务日志由 Python 与 C++ `Client` 提供，C 的 `omnilink_serial_number` 只读序列号。实时末端位姿使用服务的 `cartesian_pose`，C 的 `omnilink_forward_kinematics` 使用传入角度和内置模型。设备搜索、状态快照、历史分页、实测角、缩放角和末端位姿各有独立含义。Python 独立的 `FineMode` 类、自定义 TCP 模型、Wi-Fi 扫描和连接已保存网络暂未提供三端统一接口。
+### C++ 设备管理
+
+C++ 只需打开一个 `Device`。在同一个对象上调用以下方法，不必再建立第二个读者。
+
+| 功能 | Python 与 C++ Device | 说明 |
+| --- | --- | --- |
+| 状态、设备信息、错误记录 | `status()`、`device_info()`、`errors(limit)` | C++ 返回 JSON，日志条数为 1 到 20000 |
+| 序列号、串口列表 | `serial_number()`、`ports()` | 序列号未知时 Python 为 `None`，C++ 为 `std::nullopt` |
+| 查询或配置网络 | `wifi_status()`、`configure_wifi(ssid, password)` | 通过 USB 配网，接受请求后仍需查询连接状态 |
+| 末端位姿 | `cartesian_pose(s)`、`cartesian_pose(s, q)` | 实时读取需七轴有效，或显式传入 J1 到 J7 的角度 |
+| 零位 | `query_zero`、`zero`、`restore_zero`、`undo_zero` | 写操作改变标定。C++ 撤销使用侧别、掩码和令牌，Python 使用侧别和撤销对象 |
+
+C++ 的服务地址固定为本机回环地址，跨电脑读取仍可使用 Python `Client(url)`。C 的 `omnilink_serial_number` 只读序列号。实时末端位姿使用服务的 `cartesian_pose`，C 的 `omnilink_forward_kinematics` 使用传入角度和内置模型。设备搜索、状态快照、历史分页、实测角、缩放角和末端位姿各有独立含义。Python 独立的 `FineMode` 类、自定义 TCP 模型、Wi-Fi 扫描和连接已保存网络暂未提供三端统一接口。
 
 ## 离线验证
 
-在装好 Python SDK 依赖的环境中，从仓库根目录运行。测试程序只连接测试进程创建的回环端口。
+准备 Python SDK 依赖、C++17、Boost 1.74+ 和 nlohmann/json 3.10+，从仓库根目录运行。测试程序只连接测试进程创建的回环端口。
 
 ```sh
-cmake -S . -B build/contract -DOMNILINK_BUILD_CPP=OFF -DOMNILINK_BUILD_CONTRACT_TESTS=ON
+cmake -S . -B build/contract -DOMNILINK_BUILD_CONTRACT_TESTS=ON
 cmake --build build/contract --config Release
 ctest --test-dir build/contract -C Release --output-on-failure
 ```
